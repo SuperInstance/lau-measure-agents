@@ -4,10 +4,10 @@
 //! f = dν/dμ such that ν(A) = ∫_A f dμ for all measurable A.
 //! The function f is the Radon-Nikodym derivative.
 
-use serde::{Serialize, Deserialize};
-use crate::sigma_algebra::Subset;
+use crate::integral::{integrate, RealValuedFunction};
 use crate::measure::Measure;
-use crate::integral::{RealValuedFunction, integrate};
+use crate::sigma_algebra::Subset;
+use serde::{Deserialize, Serialize};
 
 /// Radon-Nikodym derivative dν/dμ.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,11 +25,7 @@ impl RadonNikodymDerivative {
     ///
     /// For finite spaces, f(x) = ν({x}) / μ({x}) for each element x.
     /// Requires ν ≪ μ.
-    pub fn compute(
-        nu: &Measure,
-        mu: &Measure,
-        elements: &[String],
-    ) -> Result<Self, String> {
+    pub fn compute(nu: &Measure, mu: &Measure, elements: &[String]) -> Result<Self, String> {
         // Verify absolute continuity
         for elem in elements {
             let singleton = Subset::from_slice(&[elem]);
@@ -44,13 +40,16 @@ impl RadonNikodymDerivative {
         }
 
         // Compute derivative pointwise
-        let values: Vec<(&str, f64)> = elements.iter().map(|elem| {
-            let singleton = Subset::from_slice(&[elem]);
-            let mu_val = mu.measure_of(&singleton);
-            let nu_val = nu.measure_of(&singleton);
-            let f_val = if mu_val > 0.0 { nu_val / mu_val } else { 0.0 };
-            (elem.as_str(), f_val)
-        }).collect();
+        let values: Vec<(&str, f64)> = elements
+            .iter()
+            .map(|elem| {
+                let singleton = Subset::from_slice(&[elem]);
+                let mu_val = mu.measure_of(&singleton);
+                let nu_val = nu.measure_of(&singleton);
+                let f_val = if mu_val > 0.0 { nu_val / mu_val } else { 0.0 };
+                (elem.as_str(), f_val)
+            })
+            .collect();
 
         Ok(RadonNikodymDerivative {
             derivative: RealValuedFunction::new(values),
@@ -120,12 +119,15 @@ impl BeliefUpdate {
         elements: &[String],
     ) -> Result<Self, String> {
         // Compute unnormalized posterior weights
-        let mut unnorm: Vec<(String, f64)> = elements.iter().map(|elem| {
-            let singleton = Subset::from_slice(&[elem]);
-            let prior_weight = prior.measure_of(&singleton);
-            let like = likelihood.eval(elem);
-            (elem.clone(), like * prior_weight)
-        }).collect();
+        let mut unnorm: Vec<(String, f64)> = elements
+            .iter()
+            .map(|elem| {
+                let singleton = Subset::from_slice(&[elem]);
+                let prior_weight = prior.measure_of(&singleton);
+                let like = likelihood.eval(elem);
+                (elem.clone(), like * prior_weight)
+            })
+            .collect();
 
         // Normalize
         let total: f64 = unnorm.iter().map(|(_, w)| *w).sum();
@@ -133,10 +135,11 @@ impl BeliefUpdate {
             return Err("Total unnormalized weight is non-positive".to_string());
         }
 
-        let sa = crate::sigma_algebra::SigmaAlgebra::power_set(
-            Subset(elements.iter().cloned().collect())
-        );
-        let weights: Vec<(String, f64)> = unnorm.iter().map(|(e, w)| (e.clone(), w / total)).collect();
+        let sa = crate::sigma_algebra::SigmaAlgebra::power_set(Subset(
+            elements.iter().cloned().collect(),
+        ));
+        let weights: Vec<(String, f64)> =
+            unnorm.iter().map(|(e, w)| (e.clone(), w / total)).collect();
         let posterior = Measure::probability(&sa, &weights)?;
 
         let rn = RadonNikodymDerivative::compute(&posterior, prior, elements)?;
@@ -156,9 +159,11 @@ mod tests {
     fn setup_rn() -> (SigmaAlgebra, Measure, Measure) {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b", "c"]));
         let mu = Measure::uniform(&sa).unwrap();
-        let nu = Measure::probability(&sa, &[
-            ("a".into(), 0.5), ("b".into(), 0.3), ("c".into(), 0.2),
-        ]).unwrap();
+        let nu = Measure::probability(
+            &sa,
+            &[("a".into(), 0.5), ("b".into(), 0.3), ("c".into(), 0.2)],
+        )
+        .unwrap();
         (sa, mu, nu)
     }
 
@@ -180,7 +185,7 @@ mod tests {
         let (sa, mu, nu) = setup_rn();
         let elems = vec!["a".into(), "b".into(), "c".into()];
         let rn = RadonNikodymDerivative::compute(&nu, &mu, &elems).unwrap();
-        
+
         let test_sets = vec![
             Subset::from_slice(&["a"]),
             Subset::from_slice(&["b", "c"]),
@@ -203,12 +208,8 @@ mod tests {
     fn test_rn_chain_rule() {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b"]));
         let mu = Measure::uniform(&sa).unwrap();
-        let nu = Measure::probability(&sa, &[
-            ("a".into(), 0.6), ("b".into(), 0.4),
-        ]).unwrap();
-        let lambda = Measure::probability(&sa, &[
-            ("a".into(), 0.8), ("b".into(), 0.2),
-        ]).unwrap();
+        let nu = Measure::probability(&sa, &[("a".into(), 0.6), ("b".into(), 0.4)]).unwrap();
+        let lambda = Measure::probability(&sa, &[("a".into(), 0.8), ("b".into(), 0.2)]).unwrap();
 
         let elems = vec!["a".into(), "b".into()];
         let rn1 = RadonNikodymDerivative::compute(&nu, &mu, &elems).unwrap();
@@ -234,7 +235,7 @@ mod tests {
         let prior = Measure::uniform(&sa).unwrap();
         let likelihood = RealValuedFunction::new(vec![("a", 0.9), ("b", 0.1), ("c", 0.0)]);
         let elems = vec!["a".into(), "b".into(), "c".into()];
-        
+
         let update = BeliefUpdate::from_likelihood(&likelihood, &prior, &elems).unwrap();
         // Posterior should concentrate on "a"
         assert!(update.rn_derivative.eval("a") > update.rn_derivative.eval("b"));
@@ -246,7 +247,7 @@ mod tests {
         let prior = Measure::uniform(&sa).unwrap();
         let likelihood = RealValuedFunction::new(vec![("a", 1.0), ("b", 1.0)]);
         let elems = vec!["a".into(), "b".into()];
-        
+
         let update = BeliefUpdate::from_likelihood(&likelihood, &prior, &elems).unwrap();
         assert!((update.normalization - 1.0).abs() < 1e-10);
     }

@@ -3,9 +3,9 @@
 //! A measure μ on a measurable space (Ω, 𝔉) assigns non-negative values to measurable sets,
 //! with μ(∅) = 0 and countable additivity for disjoint families.
 
-use serde::{Serialize, Deserialize};
+use crate::sigma_algebra::{SigmaAlgebra, Subset};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use crate::sigma_algebra::{Subset, SigmaAlgebra};
 
 /// A measure on a sigma-algebra.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,7 +17,11 @@ pub struct Measure {
 
 impl Measure {
     /// Create a measure from explicit values. Validates non-negativity and sigma-additivity.
-    pub fn new(name: &str, algebra: &SigmaAlgebra, values: &[(Subset, f64)]) -> Result<Self, String> {
+    pub fn new(
+        name: &str,
+        algebra: &SigmaAlgebra,
+        values: &[(Subset, f64)],
+    ) -> Result<Self, String> {
         let mut map = HashMap::new();
 
         // Empty set must have measure 0
@@ -87,9 +91,7 @@ impl Measure {
 
         for s in algebra.measurable_sets() {
             let key = format!("{:?}", s.0);
-            let val: f64 = s.0.iter()
-                .filter_map(|e| weight_map.get(e))
-                .sum();
+            let val: f64 = s.0.iter().filter_map(|e| weight_map.get(e)).sum();
             map.insert(key, val);
         }
 
@@ -105,7 +107,10 @@ impl Measure {
         if n == 0.0 {
             return Err("Cannot create uniform measure on empty space".to_string());
         }
-        let weights: Vec<(String, f64)> = algebra.universal().0.iter()
+        let weights: Vec<(String, f64)> = algebra
+            .universal()
+            .0
+            .iter()
             .map(|e| (e.clone(), 1.0 / n))
             .collect();
         Self::probability(algebra, &weights)
@@ -186,7 +191,7 @@ impl Measure {
         // This is a simplified check
         let mut self_concentrates: Vec<String> = vec![];
         let mut other_concentrates: Vec<String> = vec![];
-        
+
         for (key, &val) in &self.values {
             if val > 0.0 {
                 self_concentrates.push(key.clone());
@@ -197,11 +202,11 @@ impl Measure {
                 other_concentrates.push(key.clone());
             }
         }
-        
+
         // Check if supports are disjoint
         let self_set: std::collections::HashSet<_> = self_concentrates.into_iter().collect();
         let other_set: std::collections::HashSet<_> = other_concentrates.into_iter().collect();
-        
+
         self_set.intersection(&other_set).count() == 0
     }
 
@@ -285,8 +290,14 @@ impl SignedMeasure {
             neg.insert(key.clone(), (-v).max(0.0));
         }
         (
-            Measure { name: format!("{}_pos", self.name), values: pos },
-            Measure { name: format!("{}_neg", self.name), values: neg },
+            Measure {
+                name: format!("{}_pos", self.name),
+                values: pos,
+            },
+            Measure {
+                name: format!("{}_neg", self.name),
+                values: neg,
+            },
         )
     }
 }
@@ -322,11 +333,15 @@ mod tests {
     #[test]
     fn test_probability_measure() {
         let sa = make_power_set();
-        let mu = Measure::probability(&sa, &[
-            ("a".to_string(), 0.5),
-            ("b".to_string(), 0.3),
-            ("c".to_string(), 0.2),
-        ]).unwrap();
+        let mu = Measure::probability(
+            &sa,
+            &[
+                ("a".to_string(), 0.5),
+                ("b".to_string(), 0.3),
+                ("c".to_string(), 0.2),
+            ],
+        )
+        .unwrap();
         assert!(mu.is_probability());
         assert_eq!(mu.measure_of(&Subset::from_slice(&["a", "b"])), 0.8);
     }
@@ -336,15 +351,13 @@ mod tests {
         let sa = make_power_set();
         let mu = Measure::uniform(&sa).unwrap();
         assert!(mu.is_probability());
-        assert!((mu.measure_of(&Subset::from_slice(&["a"])) - 1.0/3.0).abs() < 1e-10);
+        assert!((mu.measure_of(&Subset::from_slice(&["a"])) - 1.0 / 3.0).abs() < 1e-10);
     }
 
     #[test]
     fn test_negative_measure_rejected() {
         let sa = make_power_set();
-        let result = Measure::new("bad", &sa, &[
-            (Subset::from_slice(&["a"]), -1.0)
-        ]);
+        let result = Measure::new("bad", &sa, &[(Subset::from_slice(&["a"]), -1.0)]);
         assert!(result.is_err());
     }
 
@@ -390,20 +403,26 @@ mod tests {
 
     #[test]
     fn test_signed_measure() {
-        let sm = SignedMeasure::new("test", &[
-            (Subset::from_slice(&["a"]), 2.0),
-            (Subset::from_slice(&["b"]), -1.0),
-        ]);
+        let sm = SignedMeasure::new(
+            "test",
+            &[
+                (Subset::from_slice(&["a"]), 2.0),
+                (Subset::from_slice(&["b"]), -1.0),
+            ],
+        );
         assert_eq!(sm.measure_of(&Subset::from_slice(&["a"])), 2.0);
         assert_eq!(sm.measure_of(&Subset::from_slice(&["b"])), -1.0);
     }
 
     #[test]
     fn test_jordan_decomposition() {
-        let sm = SignedMeasure::new("test", &[
-            (Subset::from_slice(&["a"]), 3.0),
-            (Subset::from_slice(&["b"]), -2.0),
-        ]);
+        let sm = SignedMeasure::new(
+            "test",
+            &[
+                (Subset::from_slice(&["a"]), 3.0),
+                (Subset::from_slice(&["b"]), -2.0),
+            ],
+        );
         let (pos, neg) = sm.jordan_decomposition();
         assert_eq!(pos.measure_of(&Subset::from_slice(&["a"])), 3.0);
         assert_eq!(pos.measure_of(&Subset::from_slice(&["b"])), 0.0);

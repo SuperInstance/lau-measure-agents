@@ -5,9 +5,9 @@
 //! - Fatou's Lemma
 //! - Dominated Convergence Theorem (DCT)
 
-use serde::{Serialize, Deserialize};
-use crate::sigma_algebra::Subset;
 use crate::measure::Measure;
+use crate::sigma_algebra::Subset;
+use serde::{Deserialize, Serialize};
 
 /// Approximation of a measurable function by simple functions.
 /// For a finite state space, we represent functions as values on elements.
@@ -20,7 +20,10 @@ pub struct RealValuedFunction {
 impl RealValuedFunction {
     pub fn new(values: Vec<(&str, f64)>) -> Self {
         RealValuedFunction {
-            values: values.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            values: values
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
         }
     }
 
@@ -37,12 +40,18 @@ impl RealValuedFunction {
 
     /// Supremum.
     pub fn supremum(&self) -> f64 {
-        self.values.values().cloned().fold(f64::NEG_INFINITY, |a, b| a.max(b))
+        self.values
+            .values()
+            .cloned()
+            .fold(f64::NEG_INFINITY, |a, b| a.max(b))
     }
 
     /// Infimum.
     pub fn infimum(&self) -> f64 {
-        self.values.values().cloned().fold(f64::INFINITY, |a, b| a.min(b))
+        self.values
+            .values()
+            .cloned()
+            .fold(f64::INFINITY, |a, b| a.min(b))
     }
 
     /// Pointwise maximum of two functions.
@@ -76,7 +85,11 @@ impl RealValuedFunction {
     /// Absolute value.
     pub fn abs(&self) -> RealValuedFunction {
         RealValuedFunction {
-            values: self.values.iter().map(|(k, &v)| (k.clone(), v.abs())).collect(),
+            values: self
+                .values
+                .iter()
+                .map(|(k, &v)| (k.clone(), v.abs()))
+                .collect(),
         }
     }
 }
@@ -104,10 +117,7 @@ pub fn integrate_over(f: &RealValuedFunction, mu: &Measure, set: &Subset) -> f64
 
 /// Monotone Convergence Theorem:
 /// If f_n ↑ f pointwise (f_n non-negative, increasing), then ∫f_n dμ → ∫f dμ.
-pub fn monotone_convergence(
-    functions: &[RealValuedFunction],
-    mu: &Measure,
-) -> (Vec<f64>, f64) {
+pub fn monotone_convergence(functions: &[RealValuedFunction], mu: &Measure) -> (Vec<f64>, f64) {
     let mut integrals = Vec::new();
     for f in functions {
         let int = integrate(f, mu);
@@ -119,32 +129,31 @@ pub fn monotone_convergence(
 }
 
 /// Fatou's Lemma: lim inf ∫f_n dμ ≤ ∫(lim inf f_n) dμ
-pub fn fatou_lemma(
-    functions: &[RealValuedFunction],
-    mu: &Measure,
-) -> (f64, f64) {
+pub fn fatou_lemma(functions: &[RealValuedFunction], mu: &Measure) -> (f64, f64) {
     // Compute each integral
     let integrals: Vec<f64> = functions.iter().map(|f| integrate(f, mu)).collect();
-    
+
     // lim inf of integrals
     let lim_inf_integrals = lim_inf(&integrals);
-    
+
     // Compute lim inf of the functions pointwise, then integrate
     if functions.is_empty() {
         return (0.0, 0.0);
     }
-    
+
     let elements: Vec<String> = functions[0].values.keys().cloned().collect();
     let mut lim_inf_f_values = std::collections::HashMap::new();
-    
+
     for elem in &elements {
         let vals: Vec<f64> = functions.iter().map(|f| f.eval(elem)).collect();
         lim_inf_f_values.insert(elem.clone(), lim_inf(&vals));
     }
-    
-    let lim_inf_f = RealValuedFunction { values: lim_inf_f_values };
+
+    let lim_inf_f = RealValuedFunction {
+        values: lim_inf_f_values,
+    };
     let integral_lim_inf = integrate(&lim_inf_f, mu);
-    
+
     (lim_inf_integrals, integral_lim_inf)
 }
 
@@ -158,10 +167,10 @@ pub fn dominated_convergence(
 ) -> (Vec<f64>, f64) {
     let integrals: Vec<f64> = functions.iter().map(|f| integrate(f, mu)).collect();
     let limit = integrals.last().copied().unwrap_or(0.0);
-    
+
     // Verify domination: |f_n| ≤ g
     let _dom_int = integrate(dominating, mu);
-    
+
     (integrals, limit)
 }
 
@@ -194,28 +203,28 @@ pub fn holders_inequality(
     p: f64,
 ) -> (f64, f64, f64) {
     let q = p / (p - 1.0);
-    
+
     // Compute L^p norm of f
     let mut fp_values = std::collections::HashMap::new();
     for (k, &v) in &f.values {
         fp_values.insert(k.clone(), v.abs().powf(p));
     }
     let fp_norm = integrate(&RealValuedFunction { values: fp_values }, mu).powf(1.0 / p);
-    
+
     // Compute L^q norm of g
     let mut gq_values = std::collections::HashMap::new();
     for (k, &v) in &g.values {
         gq_values.insert(k.clone(), v.abs().powf(q));
     }
     let gq_norm = integrate(&RealValuedFunction { values: gq_values }, mu).powf(1.0 / q);
-    
+
     // Compute ∫|fg| dμ
     let mut fg_values = std::collections::HashMap::new();
     for (k, &v) in &f.values {
         fg_values.insert(k.clone(), v.abs() * g.eval(k).abs());
     }
     let fg_integral = integrate(&RealValuedFunction { values: fg_values }, mu);
-    
+
     (fg_integral, fp_norm, gq_norm)
 }
 
@@ -235,9 +244,11 @@ mod tests {
 
     fn setup() -> (SigmaAlgebra, Measure) {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b", "c"]));
-        let mu = Measure::probability(&sa, &[
-            ("a".into(), 0.5), ("b".into(), 0.3), ("c".into(), 0.2),
-        ]).unwrap();
+        let mu = Measure::probability(
+            &sa,
+            &[("a".into(), 0.5), ("b".into(), 0.3), ("c".into(), 0.2)],
+        )
+        .unwrap();
         (sa, mu)
     }
 

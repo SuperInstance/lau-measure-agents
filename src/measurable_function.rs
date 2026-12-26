@@ -2,9 +2,9 @@
 //!
 //! A function f: (Ω, 𝔉) → (Ω', 𝔉') is measurable if f⁻¹(A') ∈ 𝔉 for all A' ∈ 𝔉'.
 
-use serde::{Serialize, Deserialize};
+use crate::sigma_algebra::{SigmaAlgebra, Subset};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use crate::sigma_algebra::{Subset, SigmaAlgebra};
 
 /// A measurable function between finite measurable spaces.
 /// Maps elements of the domain to elements of the codomain.
@@ -97,7 +97,10 @@ impl MeasurableFunction {
             if let Some(final_dst) = other.mapping.get(mid) {
                 mapping.insert(elem.clone(), final_dst.clone());
             } else {
-                return Err(format!("Intermediate value '{}' not in domain of second function", mid));
+                return Err(format!(
+                    "Intermediate value '{}' not in domain of second function",
+                    mid
+                ));
             }
         }
         Ok(MeasurableFunction {
@@ -130,7 +133,11 @@ impl IndicatorFunction {
 
     /// Evaluate: 1 if elem ∈ A, 0 otherwise.
     pub fn eval(&self, elem: &str) -> f64 {
-        if self.set.contains(elem) { 1.0 } else { 0.0 }
+        if self.set.contains(elem) {
+            1.0
+        } else {
+            0.0
+        }
     }
 
     /// Get the underlying set.
@@ -154,7 +161,8 @@ impl SimpleFunction {
 
     /// Evaluate at an element.
     pub fn eval(&self, elem: &str) -> f64 {
-        self.pieces.iter()
+        self.pieces
+            .iter()
             .filter(|(set, _)| set.contains(elem))
             .map(|(_, c)| *c)
             .sum()
@@ -167,7 +175,8 @@ impl SimpleFunction {
 
     /// Integral w.r.t. a measure.
     pub fn integrate(&self, mu: &crate::measure::Measure) -> f64 {
-        self.pieces.iter()
+        self.pieces
+            .iter()
             .map(|(set, c)| c * mu.measure_of(set))
             .sum()
     }
@@ -182,7 +191,11 @@ impl SimpleFunction {
     /// Scale a simple function.
     pub fn scale(&self, c: f64) -> SimpleFunction {
         SimpleFunction {
-            pieces: self.pieces.iter().map(|(s, v)| (s.clone(), v * c)).collect(),
+            pieces: self
+                .pieces
+                .iter()
+                .map(|(s, v)| (s.clone(), v * c))
+                .collect(),
         }
     }
 }
@@ -203,9 +216,15 @@ mod tests {
         let (domain, codomain) = make_spaces();
         let f = MeasurableFunction::new(
             "const",
-            &domain, &codomain,
-            &[("a".into(), "x".into()), ("b".into(), "x".into()), ("c".into(), "x".into())],
-        ).unwrap();
+            &domain,
+            &codomain,
+            &[
+                ("a".into(), "x".into()),
+                ("b".into(), "x".into()),
+                ("c".into(), "x".into()),
+            ],
+        )
+        .unwrap();
         assert_eq!(f.apply("a"), Some("x"));
         assert_eq!(f.apply("c"), Some("x"));
     }
@@ -215,9 +234,15 @@ mod tests {
         let (domain, codomain) = make_spaces();
         let f = MeasurableFunction::new(
             "f",
-            &domain, &codomain,
-            &[("a".into(), "x".into()), ("b".into(), "x".into()), ("c".into(), "y".into())],
-        ).unwrap();
+            &domain,
+            &codomain,
+            &[
+                ("a".into(), "x".into()),
+                ("b".into(), "x".into()),
+                ("c".into(), "y".into()),
+            ],
+        )
+        .unwrap();
         assert_eq!(f.apply("a"), Some("x"));
         assert_eq!(f.apply("c"), Some("y"));
     }
@@ -227,9 +252,15 @@ mod tests {
         let (domain, codomain) = make_spaces();
         let f = MeasurableFunction::new(
             "f",
-            &domain, &codomain,
-            &[("a".into(), "x".into()), ("b".into(), "x".into()), ("c".into(), "y".into())],
-        ).unwrap();
+            &domain,
+            &codomain,
+            &[
+                ("a".into(), "x".into()),
+                ("b".into(), "x".into()),
+                ("c".into(), "y".into()),
+            ],
+        )
+        .unwrap();
         let pre = f.preimage(&Subset::from_slice(&["x"]));
         assert_eq!(pre, Subset::from_slice(&["a", "b"]));
     }
@@ -239,21 +270,29 @@ mod tests {
         let (domain, codomain) = make_spaces();
         let f = MeasurableFunction::new(
             "f",
-            &domain, &codomain,
-            &[("a".into(), "x".into()), ("b".into(), "x".into()), ("c".into(), "y".into())],
-        ).unwrap();
+            &domain,
+            &codomain,
+            &[
+                ("a".into(), "x".into()),
+                ("b".into(), "x".into()),
+                ("c".into(), "y".into()),
+            ],
+        )
+        .unwrap();
         let img = f.image(&Subset::from_slice(&["a", "c"]));
         assert_eq!(img, Subset::from_slice(&["x", "y"]));
     }
 
     #[test]
     fn test_compose() {
-        let f = MeasurableFunction::new_unchecked("f", &[
-            ("a".into(), "x".into()), ("b".into(), "y".into()),
-        ]);
-        let g = MeasurableFunction::new_unchecked("g", &[
-            ("x".into(), "α".into()), ("y".into(), "β".into()),
-        ]);
+        let f = MeasurableFunction::new_unchecked(
+            "f",
+            &[("a".into(), "x".into()), ("b".into(), "y".into())],
+        );
+        let g = MeasurableFunction::new_unchecked(
+            "g",
+            &[("x".into(), "α".into()), ("y".into(), "β".into())],
+        );
         let h = f.compose(&g).unwrap();
         assert_eq!(h.apply("a"), Some("α"));
         assert_eq!(h.apply("b"), Some("β"));
@@ -319,7 +358,8 @@ mod tests {
         let (domain, codomain) = make_spaces();
         let result = MeasurableFunction::new(
             "bad",
-            &domain, &codomain,
+            &domain,
+            &codomain,
             &[("a".into(), "x".into()), ("b".into(), "x".into())], // missing "c"
         );
         assert!(result.is_err());

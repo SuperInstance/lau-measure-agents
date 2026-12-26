@@ -4,9 +4,9 @@
 //! on (X × Y, 𝔉 ⊗ 𝔊) such that (μ × ν)(A × B) = μ(A) · ν(B).
 //! Fubini's theorem: ∫_{X×Y} f d(μ×ν) = ∫_X (∫_Y f(x,y) dν(y)) dμ(x).
 
-use serde::{Serialize, Deserialize};
-use crate::sigma_algebra::{Subset, SigmaAlgebra};
 use crate::measure::Measure;
+use crate::sigma_algebra::{SigmaAlgebra, Subset};
+use serde::{Deserialize, Serialize};
 
 /// A pair of elements representing a point in the product space.
 pub fn pair_key(x: &str, y: &str) -> String {
@@ -60,12 +60,7 @@ pub fn product_measure(
 }
 
 /// Compute the product measure value for a rectangle A × B.
-pub fn rectangle_measure(
-    a: &Subset,
-    mu: &Measure,
-    b: &Subset,
-    nu: &Measure,
-) -> f64 {
+pub fn rectangle_measure(a: &Subset, mu: &Measure, b: &Subset, nu: &Measure) -> f64 {
     mu.measure_of(a) * nu.measure_of(b)
 }
 
@@ -84,7 +79,7 @@ pub fn fubini_integrate(
     for x in &sa1.universal().0 {
         let sx = Subset::from_slice(&[x]);
         let mu_x = mu.measure_of(&sx);
-        
+
         // Inner integral: ∫_Y f(x,y) dν(y)
         let mut inner = 0.0;
         for y in &sa2.universal().0 {
@@ -94,7 +89,7 @@ pub fn fubini_integrate(
             let f_val = f_values.get(&key).copied().unwrap_or(0.0);
             inner += f_val * nu_y;
         }
-        
+
         total += mu_x * inner;
     }
     total
@@ -123,12 +118,8 @@ mod tests {
     fn setup() -> (SigmaAlgebra, Measure, SigmaAlgebra, Measure) {
         let sa1 = SigmaAlgebra::power_set(Subset::from_slice(&["x1", "x2"]));
         let sa2 = SigmaAlgebra::power_set(Subset::from_slice(&["y1", "y2"]));
-        let mu = Measure::probability(&sa1, &[
-            ("x1".into(), 0.6), ("x2".into(), 0.4),
-        ]).unwrap();
-        let nu = Measure::probability(&sa2, &[
-            ("y1".into(), 0.3), ("y2".into(), 0.7),
-        ]).unwrap();
+        let mu = Measure::probability(&sa1, &[("x1".into(), 0.6), ("x2".into(), 0.4)]).unwrap();
+        let nu = Measure::probability(&sa2, &[("y1".into(), 0.3), ("y2".into(), 0.7)]).unwrap();
         (sa1, mu, sa2, nu)
     }
 
@@ -146,7 +137,7 @@ mod tests {
         let (sa1, mu, sa2, nu) = setup();
         let psa = product_sigma_algebra(&sa1, &sa2);
         let pm = product_measure("μ×ν", &sa1, &mu, &sa2, &nu, &psa);
-        
+
         // Rectangle {x1} × {y1} should have measure 0.6 * 0.3 = 0.18
         let rect = Subset::from_slice(&[&pair_key("x1", "y1")]);
         assert!((pm.measure_of(&rect) - 0.18).abs() < 1e-10);
@@ -165,7 +156,7 @@ mod tests {
         let (sa1, mu, sa2, nu) = setup();
         let psa = product_sigma_algebra(&sa1, &sa2);
         let pm = product_measure("μ×ν", &sa1, &mu, &sa2, &nu, &psa);
-        
+
         // Total measure should be 1 (product of probability measures)
         let total = pm.measure_of(psa.universal());
         assert!((total - 1.0).abs() < 1e-10);
@@ -193,7 +184,7 @@ mod tests {
         f.insert(pair_key("x1", "y2"), 3.0);
         f.insert(pair_key("x2", "y1"), 5.0);
         f.insert(pair_key("x2", "y2"), 7.0);
-        
+
         let result = fubini_integrate(&f, &sa1, &mu, &sa2, &nu);
         // Direct: 2*0.6*0.3 + 3*0.6*0.7 + 5*0.4*0.3 + 7*0.4*0.7
         // = 0.36 + 1.26 + 0.6 + 1.96 = 4.18
@@ -208,7 +199,7 @@ mod tests {
         f.insert(pair_key("x1", "y2"), 3.0);
         f.insert(pair_key("x2", "y1"), 5.0);
         f.insert(pair_key("x2", "y2"), 7.0);
-        
+
         // Integrate x first, then y (reversed order)
         let result1 = fubini_integrate(&f, &sa1, &mu, &sa2, &nu);
         let result2 = fubini_integrate(&f, &sa2, &nu, &sa1, &mu);
@@ -251,7 +242,7 @@ mod tests {
         let nu = Measure::counting(&sa2);
         let psa = product_sigma_algebra(&sa1, &sa2);
         let pm = product_measure("cnt×cnt", &sa1, &mu, &sa2, &nu, &psa);
-        
+
         // {a,b} × {x,y} should have measure 2*2 = 4
         assert!((pm.measure_of(psa.universal()) - 4.0).abs() < 1e-10);
     }

@@ -3,8 +3,8 @@
 //! The Lebesgue measure is the standard "volume" measure on R^n.
 //! For computational purposes, we work with intervals/boxes and their measures.
 
-use serde::{Serialize, Deserialize};
 use nalgebra::DVector;
+use serde::{Deserialize, Serialize};
 
 /// An interval [a, b] on the real line.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -57,10 +57,16 @@ impl Interval {
     pub fn complement(&self, min_val: f64, max_val: f64) -> Vec<Interval> {
         let mut result = Vec::new();
         if self.left > min_val {
-            result.push(Interval { left: min_val, right: self.left });
+            result.push(Interval {
+                left: min_val,
+                right: self.left,
+            });
         }
         if self.right < max_val {
-            result.push(Interval { left: self.right, right: max_val });
+            result.push(Interval {
+                left: self.right,
+                right: max_val,
+            });
         }
         result
     }
@@ -92,9 +98,10 @@ impl Box {
         if point.len() != self.intervals.len() {
             return false;
         }
-        self.intervals.iter().enumerate().all(|(i, interval)| {
-            interval.contains(point[i])
-        })
+        self.intervals
+            .iter()
+            .enumerate()
+            .all(|(i, interval)| interval.contains(point[i]))
     }
 
     /// Intersection of two boxes.
@@ -102,7 +109,9 @@ impl Box {
         if self.intervals.len() != other.intervals.len() {
             return None;
         }
-        let intervals: Vec<Interval> = self.intervals.iter()
+        let intervals: Vec<Interval> = self
+            .intervals
+            .iter()
             .zip(&other.intervals)
             .filter_map(|(a, b)| a.intersection(b))
             .collect();
@@ -153,7 +162,7 @@ impl LebesgueMeasure {
         }
         let mut sorted = points.to_vec();
         sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        
+
         let mut total = 0.0;
         let mut i = 0;
         while i < sorted.len() {
@@ -198,7 +207,8 @@ impl SimpleIntervalFunction {
 
     /// Lebesgue integral of this simple function w.r.t. Lebesgue measure.
     pub fn integrate(&self) -> f64 {
-        self.pieces.iter()
+        self.pieces
+            .iter()
             .map(|(interval, val)| interval.length() * val)
             .sum()
     }

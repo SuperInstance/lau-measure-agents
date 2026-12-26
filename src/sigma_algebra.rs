@@ -3,7 +3,7 @@
 //! A σ-algebra on a set X is a collection of subsets containing ∅ and X,
 //! closed under complements and countable unions (hence also countable intersections).
 
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 
@@ -91,7 +91,10 @@ impl SigmaAlgebra {
         let mut measurable_sets = HashSet::new();
         measurable_sets.insert(Subset::empty());
         measurable_sets.insert(universal.clone());
-        SigmaAlgebra { universal, measurable_sets }
+        SigmaAlgebra {
+            universal,
+            measurable_sets,
+        }
     }
 
     /// Create the power set sigma-algebra (all subsets are measurable).
@@ -109,7 +112,10 @@ impl SigmaAlgebra {
             }
             measurable_sets.insert(Subset(s));
         }
-        SigmaAlgebra { universal, measurable_sets }
+        SigmaAlgebra {
+            universal,
+            measurable_sets,
+        }
     }
 
     /// Generate the sigma-algebra from a collection of generator sets.
@@ -152,7 +158,10 @@ impl SigmaAlgebra {
             }
         }
 
-        SigmaAlgebra { universal, measurable_sets: alg }
+        SigmaAlgebra {
+            universal,
+            measurable_sets: alg,
+        }
     }
 
     /// The universal set.
