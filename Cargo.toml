@@ -1,8 +1,9 @@
 [package]
 name = "lau-measure-agents"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Measure theory for agents — rigorous foundation of integration and probability"
+description = "Measure theory on finite sets only: sigma-algebras, measures, sums as integrals, and interval and box volumes"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/"]
 license = "MIT"
 repository = "https://github.com/SuperInstance/lau-measure-agents"
 

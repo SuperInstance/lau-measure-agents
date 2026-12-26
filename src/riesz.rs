@@ -6,9 +6,9 @@
 //! For finite spaces, every positive linear functional on ℝ^n corresponds to integration
 //! against a non-negative measure.
 
-use serde::{Serialize, Deserialize};
-use crate::sigma_algebra::Subset;
 use crate::measure::Measure;
+use crate::sigma_algebra::Subset;
+use serde::{Deserialize, Serialize};
 
 /// A linear functional on a finite-dimensional space of functions.
 /// Represented by its values on basis functions (indicator functions of singletons).
@@ -24,7 +24,10 @@ impl LinearFunctional {
     pub fn new(name: &str, values: Vec<(&str, f64)>) -> Self {
         LinearFunctional {
             name: name.to_string(),
-            basis_values: values.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            basis_values: values
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
         }
     }
 
@@ -53,7 +56,11 @@ impl LinearFunctional {
     pub fn scale(&self, c: f64) -> LinearFunctional {
         LinearFunctional {
             name: format!("{}*{}", c, self.name),
-            basis_values: self.basis_values.iter().map(|(k, &v)| (k.clone(), v * c)).collect(),
+            basis_values: self
+                .basis_values
+                .iter()
+                .map(|(k, &v)| (k.clone(), v * c))
+                .collect(),
         }
     }
 
@@ -96,18 +103,24 @@ impl RieszRepresentation {
             return Err("Functional must be positive for Riesz representation".to_string());
         }
 
+        if functional
+            .basis_values
+            .iter()
+            .any(|(e, &v)| v != 0.0 && !sa.universal().contains(e))
+        {
+            return Err("The functional has weight outside the space".to_string());
+        }
         let elements: Vec<String> = sa.universal().0.iter().cloned().collect();
-        let values: Vec<(Subset, f64)> = elements.iter().map(|elem| {
-            let singleton = Subset::from_slice(&[elem]);
-            let val = functional.basis_values.get(elem).copied().unwrap_or(0.0);
-            (singleton, val)
-        }).collect();
+        let values: Vec<(Subset, f64)> = elements
+            .iter()
+            .map(|elem| {
+                let singleton = Subset::from_slice(&[elem]);
+                let val = functional.basis_values.get(elem).copied().unwrap_or(0.0);
+                (singleton, val)
+            })
+            .collect();
 
-        let measure = Measure::new(
-            &format!("μ_{}", functional.name),
-            sa,
-            &values,
-        )?;
+        let measure = Measure::new(&format!("μ_{}", functional.name), sa, &values)?;
 
         Ok(RieszRepresentation {
             measure,
@@ -121,13 +134,19 @@ impl RieszRepresentation {
         functional: &LinearFunctional,
         test_functions: &[std::collections::HashMap<String, f64>],
     ) -> bool {
+        if test_functions.is_empty() {
+            return false;
+        }
         for f in test_functions {
             let l_val = functional.evaluate(f);
-            let int_val: f64 = f.iter().map(|(elem, &f_val)| {
-                let singleton = Subset::from_slice(&[elem]);
-                f_val * self.measure.measure_of(&singleton)
-            }).sum();
-            if (l_val - int_val).abs() > 1e-10 {
+            let int_val: f64 = f
+                .iter()
+                .map(|(elem, &f_val)| {
+                    let singleton = Subset::from_slice(&[elem]);
+                    f_val * self.measure.measure_of(&singleton)
+                })
+                .sum();
+            if !matches!((l_val - int_val).abs(), e if e <= 1e-10) {
                 return false;
             }
         }
@@ -142,9 +161,7 @@ mod tests {
 
     fn setup_riesz() -> (SigmaAlgebra, LinearFunctional) {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b", "c"]));
-        let functional = LinearFunctional::new("L", vec![
-            ("a", 0.5), ("b", 0.3), ("c", 0.2),
-        ]);
+        let functional = LinearFunctional::new("L", vec![("a", 0.5), ("b", 0.3), ("c", 0.2)]);
         (sa, functional)
     }
 
@@ -198,12 +215,16 @@ mod tests {
     fn test_riesz_verify() {
         let (sa, functional) = setup_riesz();
         let rep = RieszRepresentation::represent(&functional, &sa).unwrap();
-        
+
         let mut f1 = std::collections::HashMap::new();
-        f1.insert("a".into(), 1.0); f1.insert("b".into(), 0.0); f1.insert("c".into(), 0.0);
+        f1.insert("a".into(), 1.0);
+        f1.insert("b".into(), 0.0);
+        f1.insert("c".into(), 0.0);
         let mut f2 = std::collections::HashMap::new();
-        f2.insert("a".into(), 2.0); f2.insert("b".into(), 3.0); f2.insert("c".into(), 1.0);
-        
+        f2.insert("a".into(), 2.0);
+        f2.insert("b".into(), 3.0);
+        f2.insert("c".into(), 1.0);
+
         assert!(rep.verify(&functional, &[f1, f2]));
     }
 
@@ -232,7 +253,10 @@ mod tests {
         let rep = RieszRepresentation::represent(&functional, &sa).unwrap();
         // Total mass = L(1) = 0.5 + 0.3 + 0.2 = 1.0
         // Check by summing singleton measures
-        let total: f64 = sa.universal().0.iter()
+        let total: f64 = sa
+            .universal()
+            .0
+            .iter()
             .map(|e| rep.measure.measure_of(&Subset::from_slice(&[e])))
             .sum();
         assert!((total - 1.0).abs() < 1e-10);

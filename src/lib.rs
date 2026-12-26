@@ -15,26 +15,30 @@
 //! - **Pushforward measure**: measure induced by a measurable map
 //! - **Agent applications**: observations as measurable functions, belief updates via Radon-Nikodym
 
-pub mod sigma_algebra;
-pub mod measure;
+pub mod agent;
+pub mod decomposition;
+pub mod integral;
 pub mod lebesgue;
 pub mod measurable_function;
-pub mod integral;
+pub mod measure;
 pub mod product;
-pub mod radon_nikodym;
-pub mod decomposition;
-pub mod riesz;
 pub mod pushforward;
-pub mod agent;
+pub mod radon_nikodym;
+pub mod riesz;
+pub mod sigma_algebra;
 
-pub use sigma_algebra::*;
-pub use measure::*;
+pub use agent::*;
+pub use decomposition::*;
+pub use integral::*;
 pub use lebesgue::*;
 pub use measurable_function::*;
-pub use integral::*;
+pub use measure::*;
 pub use product::*;
-pub use radon_nikodym::*;
-pub use decomposition::*;
-pub use riesz::*;
 pub use pushforward::*;
-pub use agent::*;
+pub use radon_nikodym::*;
+pub use riesz::*;
+pub use sigma_algebra::*;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

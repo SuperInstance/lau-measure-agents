@@ -3,11 +3,12 @@
 //! Any σ-finite measure ν can be uniquely decomposed as:
 //! - ν_ac: absolutely continuous part (ν_ac ≪ μ)
 //! - ν_s: singular part (ν_s ⊥ μ)
+//!
 //! where ν_ac and ν_s are mutually singular.
 
-use serde::{Serialize, Deserialize};
-use crate::sigma_algebra::Subset;
 use crate::measure::Measure;
+use crate::sigma_algebra::{SigmaAlgebra, Subset};
+use serde::{Deserialize, Serialize};
 
 /// Lebesgue decomposition of a measure relative to a reference.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,52 +29,44 @@ impl LebesgueDecomposition {
     /// For finite spaces:
     /// - ac_part: contributions where μ > 0 (ν_ac({x}) = ν({x}) if μ({x}) > 0)
     /// - singular_part: contributions where μ = 0
-    pub fn compute(
-        nu: &Measure,
-        mu: &Measure,
-        elements: &[String],
-        sa: &crate::sigma_algebra::SigmaAlgebra,
-    ) -> Self {
-        let mut ac_values = Vec::new();
-        let mut sing_values = Vec::new();
-
-        for elem in elements {
-            let singleton = Subset::from_slice(&[elem]);
-            let nu_val = nu.measure_of(&singleton);
-            let mu_val = mu.measure_of(&singleton);
-
-            if mu_val > 0.0 {
-                // Absolutely continuous part
-                ac_values.push((singleton.clone(), nu_val));
-            } else if nu_val > 0.0 {
-                // Singular part: ν is positive where μ is zero
-                sing_values.push((singleton.clone(), nu_val));
-            }
+    ///
+    /// `None` if the two measures use different sigma-algebras.
+    pub fn compute(nu: &Measure, mu: &Measure) -> Option<Self> {
+        let atoms = |m: &Measure| m.atoms().iter().map(|(a, _)| a.clone()).collect::<Vec<_>>();
+        if atoms(nu) != atoms(mu) {
+            return None;
         }
+        let universal = atoms(nu).iter().fold(Subset::empty(), |u, a| u.union(a));
+        let algebra = SigmaAlgebra::from_atoms(universal, atoms(nu));
+        // The part of ν on the atoms where μ has mass, or has none.
+        let part = |on_support: bool, suffix: &str| {
+            let values: Vec<_> = mu
+                .atoms()
+                .iter()
+                .filter(|(_, m)| (*m > 0.0) == on_support)
+                .map(|(a, _)| (a.clone(), nu.measure_of(a)))
+                .collect();
+            Measure::new(&format!("{}_{}", nu.name(), suffix), &algebra, &values).ok()
+        };
 
-        let ac_part = Measure::new(&format!("{}_ac", nu.name()), sa, &ac_values).unwrap_or(
-            Measure::new(&format!("{}_ac", nu.name()), sa, &[]).unwrap()
-        );
-        let singular_part = Measure::new(&format!("{}_sing", nu.name()), sa, &sing_values).unwrap_or(
-            Measure::new(&format!("{}_sing", nu.name()), sa, &[]).unwrap()
-        );
-
-        LebesgueDecomposition {
-            ac_part,
-            singular_part,
+        Some(LebesgueDecomposition {
+            ac_part: part(true, "ac")?,
+            singular_part: part(false, "sing")?,
             original_name: nu.name().to_string(),
             reference_name: mu.name().to_string(),
-        }
+        })
     }
 
-    /// Verify the decomposition: ν = ν_ac + ν_s.
     pub fn verify(&self, nu: &Measure, elements: &[String]) -> bool {
+        if elements.is_empty() {
+            return false;
+        }
         for elem in elements {
             let singleton = Subset::from_slice(&[elem]);
             let nu_val = nu.measure_of(&singleton);
             let ac_val = self.ac_part.measure_of(&singleton);
             let sing_val = self.singular_part.measure_of(&singleton);
-            if (nu_val - ac_val - sing_val).abs() > 1e-10 {
+            if !matches!((nu_val - ac_val - sing_val).abs(), e if e <= 1e-10) {
                 return false;
             }
         }
@@ -118,9 +111,12 @@ pub struct HahnDecomposition {
 
 impl HahnDecomposition {
     /// Compute the Hahn decomposition for a signed measure on a finite space.
-    pub fn compute(
-        values: &[(String, f64)],
-    ) -> Self {
+    /// `None` if a value is NaN or an element is listed twice.
+    pub fn compute(values: &[(String, f64)]) -> Option<Self> {
+        let mut seen = std::collections::HashSet::new();
+        if values.iter().any(|(e, v)| v.is_nan() || !seen.insert(e)) {
+            return None;
+        }
         let mut pos = std::collections::BTreeSet::new();
         let mut neg = std::collections::BTreeSet::new();
 
@@ -132,47 +128,55 @@ impl HahnDecomposition {
             }
         }
 
-        HahnDecomposition {
+        Some(HahnDecomposition {
             positive: Subset(pos),
             negative: Subset(neg),
-        }
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sigma_algebra::SigmaAlgebra;
 
     fn setup_decomp() -> (SigmaAlgebra, Measure, Measure) {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b", "c", "d"]));
         // μ is positive on {a, b}, zero on {c, d}
-        let mu = Measure::new("mu", &sa, &[
-            (Subset::from_slice(&["a"]), 0.3),
-            (Subset::from_slice(&["b"]), 0.2),
-            (Subset::from_slice(&["c"]), 0.0),
-            (Subset::from_slice(&["d"]), 0.0),
-        ]).unwrap();
+        let mu = Measure::new(
+            "mu",
+            &sa,
+            &[
+                (Subset::from_slice(&["a"]), 0.3),
+                (Subset::from_slice(&["b"]), 0.2),
+                (Subset::from_slice(&["c"]), 0.0),
+                (Subset::from_slice(&["d"]), 0.0),
+            ],
+        )
+        .unwrap();
         // ν has mass everywhere
-        let nu = Measure::new("nu", &sa, &[
-            (Subset::from_slice(&["a"]), 0.4),
-            (Subset::from_slice(&["b"]), 0.3),
-            (Subset::from_slice(&["c"]), 0.2),
-            (Subset::from_slice(&["d"]), 0.1),
-        ]).unwrap();
+        let nu = Measure::new(
+            "nu",
+            &sa,
+            &[
+                (Subset::from_slice(&["a"]), 0.4),
+                (Subset::from_slice(&["b"]), 0.3),
+                (Subset::from_slice(&["c"]), 0.2),
+                (Subset::from_slice(&["d"]), 0.1),
+            ],
+        )
+        .unwrap();
         (sa, mu, nu)
     }
 
     #[test]
     fn test_lebesgue_decomposition() {
-        let (sa, mu, nu) = setup_decomp();
-        let elems = vec!["a".into(), "b".into(), "c".into(), "d".into()];
-        let decomp = LebesgueDecomposition::compute(&nu, &mu, &elems, &sa);
-        
+        let (_, mu, nu) = setup_decomp();
+        let decomp = LebesgueDecomposition::compute(&nu, &mu).unwrap();
+
         // ac part: {a} → 0.4, {b} → 0.3 (where μ > 0)
         assert!((decomp.ac_part.measure_of(&Subset::from_slice(&["a"])) - 0.4).abs() < 1e-10);
         assert!((decomp.ac_part.measure_of(&Subset::from_slice(&["b"])) - 0.3).abs() < 1e-10);
-        
+
         // singular part: {c} → 0.2, {d} → 0.1 (where μ = 0)
         assert!((decomp.singular_part.measure_of(&Subset::from_slice(&["c"])) - 0.2).abs() < 1e-10);
         assert!((decomp.singular_part.measure_of(&Subset::from_slice(&["d"])) - 0.1).abs() < 1e-10);
@@ -180,9 +184,9 @@ mod tests {
 
     #[test]
     fn test_decomposition_verify() {
-        let (sa, mu, nu) = setup_decomp();
-        let elems = vec!["a".into(), "b".into(), "c".into(), "d".into()];
-        let decomp = LebesgueDecomposition::compute(&nu, &mu, &elems, &sa);
+        let (_, mu, nu) = setup_decomp();
+        let elems: Vec<String> = vec!["a".into(), "b".into(), "c".into(), "d".into()];
+        let decomp = LebesgueDecomposition::compute(&nu, &mu).unwrap();
         assert!(decomp.verify(&nu, &elems));
     }
 
@@ -190,11 +194,8 @@ mod tests {
     fn test_pure_ac() {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b"]));
         let mu = Measure::uniform(&sa).unwrap();
-        let nu = Measure::probability(&sa, &[
-            ("a".into(), 0.6), ("b".into(), 0.4),
-        ]).unwrap();
-        let elems = vec!["a".into(), "b".into()];
-        let decomp = LebesgueDecomposition::compute(&nu, &mu, &elems, &sa);
+        let nu = Measure::probability(&sa, &[("a".into(), 0.6), ("b".into(), 0.4)]).unwrap();
+        let decomp = LebesgueDecomposition::compute(&nu, &mu).unwrap();
         assert_eq!(decomp.is_pure(), PureType::AbsolutelyContinuous);
     }
 
@@ -203,16 +204,14 @@ mod tests {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b"]));
         let mu = Measure::dirac(&sa, "a").unwrap();
         let nu = Measure::dirac(&sa, "b").unwrap();
-        let elems = vec!["a".into(), "b".into()];
-        let decomp = LebesgueDecomposition::compute(&nu, &mu, &elems, &sa);
+        let decomp = LebesgueDecomposition::compute(&nu, &mu).unwrap();
         assert_eq!(decomp.is_pure(), PureType::Singular);
     }
 
     #[test]
     fn test_mixed_decomposition() {
-        let (sa, mu, nu) = setup_decomp();
-        let elems = vec!["a".into(), "b".into(), "c".into(), "d".into()];
-        let decomp = LebesgueDecomposition::compute(&nu, &mu, &elems, &sa);
+        let (_, mu, nu) = setup_decomp();
+        let decomp = LebesgueDecomposition::compute(&nu, &mu).unwrap();
         assert_eq!(decomp.is_pure(), PureType::Mixed);
     }
 
@@ -224,7 +223,7 @@ mod tests {
             ("c".into(), 0.5),
             ("d".into(), -3.0),
         ];
-        let hahn = HahnDecomposition::compute(&values);
+        let hahn = HahnDecomposition::compute(&values).unwrap();
         assert!(hahn.positive.contains("a"));
         assert!(hahn.positive.contains("c"));
         assert!(hahn.negative.contains("b"));
@@ -234,14 +233,14 @@ mod tests {
     #[test]
     fn test_hahn_all_positive() {
         let values = vec![("a".into(), 1.0), ("b".into(), 2.0)];
-        let hahn = HahnDecomposition::compute(&values);
+        let hahn = HahnDecomposition::compute(&values).unwrap();
         assert!(hahn.negative.is_empty());
     }
 
     #[test]
     fn test_hahn_all_negative() {
         let values = vec![("a".into(), -1.0), ("b".into(), -2.0)];
-        let hahn = HahnDecomposition::compute(&values);
+        let hahn = HahnDecomposition::compute(&values).unwrap();
         assert!(hahn.positive.is_empty());
     }
 
@@ -249,8 +248,7 @@ mod tests {
     fn test_decomposition_same_measure() {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b"]));
         let mu = Measure::uniform(&sa).unwrap();
-        let elems = vec!["a".into(), "b".into()];
-        let decomp = LebesgueDecomposition::compute(&mu, &mu, &elems, &sa);
+        let decomp = LebesgueDecomposition::compute(&mu, &mu).unwrap();
         assert_eq!(decomp.is_pure(), PureType::AbsolutelyContinuous);
     }
 
@@ -259,8 +257,7 @@ mod tests {
         let sa = SigmaAlgebra::power_set(Subset::from_slice(&["a"]));
         let mu = Measure::new("zero", &sa, &[]).unwrap();
         let nu = Measure::dirac(&sa, "a").unwrap();
-        let elems = vec!["a".into()];
-        let decomp = LebesgueDecomposition::compute(&nu, &mu, &elems, &sa);
+        let decomp = LebesgueDecomposition::compute(&nu, &mu).unwrap();
         assert_eq!(decomp.is_pure(), PureType::Singular);
     }
 }

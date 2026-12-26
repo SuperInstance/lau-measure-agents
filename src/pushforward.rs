@@ -4,37 +4,36 @@
 //! the pushforward measure T*μ on Ω' is defined by:
 //! (T*μ)(B) = μ(T⁻¹(B)) for all B ∈ 𝔊.
 
-use serde::{Serialize, Deserialize};
-use crate::sigma_algebra::{Subset, SigmaAlgebra};
-use crate::measure::Measure;
 use crate::measurable_function::MeasurableFunction;
+use crate::measure::Measure;
+use crate::sigma_algebra::{SigmaAlgebra, Subset};
 
-/// Compute the pushforward measure T*μ.
+/// The image measure B -> mu(f^-1(B)). Fails if a preimage is not measurable
+/// or some mass of `mu` has no image in the codomain.
 pub fn pushforward(
     name: &str,
     f: &MeasurableFunction,
     mu: &Measure,
     domain_algebra: &SigmaAlgebra,
     codomain_algebra: &SigmaAlgebra,
-) -> Measure {
+) -> Result<Measure, String> {
     let mut values = Vec::new();
-
-    for b in codomain_algebra.measurable_sets() {
-        let preimage = f.preimage(b);
-        let val = mu.measure_of(&preimage);
-        if val > 0.0 || b.is_empty() {
-            values.push((b.clone(), val));
-        }
+    for b in codomain_algebra.atoms() {
+        let preimage = f.preimage(b).intersection(domain_algebra.universal());
+        values.push((b.clone(), mu.measure_of(&preimage)));
     }
-
-    Measure::new(name, codomain_algebra, &values).unwrap_or_else(|_| {
-        // Fallback: create measure with just empty set
-        Measure::new(name, codomain_algebra, &[]).unwrap()
-    })
+    let pushed = Measure::new(name, codomain_algebra, &values)?;
+    let (before, after) = (mu.total_mass(), pushed.total_mass());
+    if (before - after).abs() > 1e-9 * before.max(1.0) {
+        return Err(format!(
+            "Mass {} of {} has no image",
+            before - after,
+            before
+        ));
+    }
+    Ok(pushed)
 }
 
-/// Compute the pushforward of a probability measure through a measurable function.
-/// This gives the distribution of f(X) when X ~ μ.
 pub fn pushforward_probability(
     name: &str,
     f: &MeasurableFunction,
@@ -42,40 +41,32 @@ pub fn pushforward_probability(
     domain_algebra: &SigmaAlgebra,
     codomain_algebra: &SigmaAlgebra,
 ) -> Result<Measure, String> {
-    let pf = pushforward(name, f, mu, domain_algebra, codomain_algebra);
-    if !pf.is_finite() {
-        return Err("Pushforward is not finite".to_string());
+    if !mu.is_probability() {
+        return Err("The measure to push forward is not a probability".to_string());
     }
-    Ok(pf)
+    pushforward(name, f, mu, domain_algebra, codomain_algebra)
 }
 
-/// Pullback of a measure through a bijection (inverse of pushforward).
+/// The measure A -> nu(f(A)). This is a measure only when different atoms have
+/// disjoint measurable images; otherwise it fails.
 pub fn pullback(
     name: &str,
     f: &MeasurableFunction,
     nu: &Measure,
     domain_algebra: &SigmaAlgebra,
     codomain_algebra: &SigmaAlgebra,
-) -> Measure {
-    // If f is bijective, pullback is pushforward under f^{-1}
-    // We construct inverse mapping
-    let mut inv_map: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
-    for (src, dst) in f.mapping().iter() {
-        inv_map.entry(dst.clone()).or_default().push(src.clone());
-    }
-
+) -> Result<Measure, String> {
+    let mut seen = Subset::empty();
     let mut values = Vec::new();
-    for a in domain_algebra.measurable_sets() {
-        let img = f.image(a);
-        let val = nu.measure_of(&img);
-        if val > 0.0 || a.is_empty() {
-            values.push((a.clone(), val));
+    for a in domain_algebra.atoms() {
+        let image = f.image(a);
+        if !codomain_algebra.is_measurable(&image) || !image.intersection(&seen).is_empty() {
+            return Err("Images of atoms must be measurable and disjoint".to_string());
         }
+        seen = seen.union(&image);
+        values.push((a.clone(), nu.measure_of(&image)));
     }
-
-    Measure::new(name, domain_algebra, &values).unwrap_or_else(|_| {
-        Measure::new(name, domain_algebra, &[]).unwrap()
-    })
+    Measure::new(name, domain_algebra, &values)
 }
 
 /// Change of variables formula:
@@ -90,10 +81,10 @@ pub fn change_of_variables(
     for elem in domain_elements {
         let singleton = Subset::from_slice(&[elem]);
         let mu_val = mu.measure_of(&singleton);
-        if let Some(dst) = f.apply(elem) {
-            let g_val = g_values.get(dst).copied().unwrap_or(0.0);
-            total += g_val * mu_val;
-        }
+        let Some(dst) = f.apply(elem) else {
+            return f64::NAN;
+        };
+        total += g_values.get(dst).copied().unwrap_or(0.0) * mu_val;
     }
     total
 }
@@ -105,21 +96,29 @@ mod tests {
     fn setup_pushforward() -> (SigmaAlgebra, SigmaAlgebra, Measure, MeasurableFunction) {
         let domain = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b", "c"]));
         let codomain = SigmaAlgebra::power_set(Subset::from_slice(&["x", "y"]));
-        let mu = Measure::probability(&domain, &[
-            ("a".into(), 0.5), ("b".into(), 0.3), ("c".into(), 0.2),
-        ]).unwrap();
+        let mu = Measure::probability(
+            &domain,
+            &[("a".into(), 0.5), ("b".into(), 0.3), ("c".into(), 0.2)],
+        )
+        .unwrap();
         let f = MeasurableFunction::new(
             "T",
-            &domain, &codomain,
-            &[("a".into(), "x".into()), ("b".into(), "x".into()), ("c".into(), "y".into())],
-        ).unwrap();
+            &domain,
+            &codomain,
+            &[
+                ("a".into(), "x".into()),
+                ("b".into(), "x".into()),
+                ("c".into(), "y".into()),
+            ],
+        )
+        .unwrap();
         (domain, codomain, mu, f)
     }
 
     #[test]
     fn test_pushforward_basic() {
         let (domain, codomain, mu, f) = setup_pushforward();
-        let pf = pushforward("T*μ", &f, &mu, &domain, &codomain);
+        let pf = pushforward("T*μ", &f, &mu, &domain, &codomain).unwrap();
         // T*μ({x}) = μ({a,b}) = 0.8
         assert!((pf.measure_of(&Subset::from_slice(&["x"])) - 0.8).abs() < 1e-10);
         // T*μ({y}) = μ({c}) = 0.2
@@ -129,7 +128,7 @@ mod tests {
     #[test]
     fn test_pushforward_total() {
         let (domain, codomain, mu, f) = setup_pushforward();
-        let pf = pushforward("T*μ", &f, &mu, &domain, &codomain);
+        let pf = pushforward("T*μ", &f, &mu, &domain, &codomain).unwrap();
         // Total should be 1 (probability measure)
         let total = pf.measure_of(codomain.universal());
         assert!((total - 1.0).abs() < 1e-10);
@@ -138,17 +137,14 @@ mod tests {
     #[test]
     fn test_pushforward_empty() {
         let (domain, codomain, mu, f) = setup_pushforward();
-        let pf = pushforward("T*μ", &f, &mu, &domain, &codomain);
+        let pf = pushforward("T*μ", &f, &mu, &domain, &codomain).unwrap();
         assert_eq!(pf.measure_of(&Subset::empty()), 0.0);
     }
 
     #[test]
     fn test_change_of_variables() {
-        let (domain, _, mu, f) = setup_pushforward();
-        let g = std::collections::HashMap::from([
-            ("x".into(), 3.0),
-            ("y".into(), 5.0),
-        ]);
+        let (_, _, mu, f) = setup_pushforward();
+        let g = std::collections::HashMap::from([("x".into(), 3.0), ("y".into(), 5.0)]);
         let elems = vec!["a".into(), "b".into(), "c".into()];
         let result = change_of_variables(&g, &f, &mu, &elems);
         // g(T(a))*μ(a) + g(T(b))*μ(b) + g(T(c))*μ(c)
@@ -159,14 +155,15 @@ mod tests {
     #[test]
     fn test_pushforward_identity() {
         let domain = SigmaAlgebra::power_set(Subset::from_slice(&["a", "b"]));
-        let mu = Measure::probability(&domain, &[
-            ("a".into(), 0.6), ("b".into(), 0.4),
-        ]).unwrap();
+        let mu = Measure::probability(&domain, &[("a".into(), 0.6), ("b".into(), 0.4)]).unwrap();
         let f = MeasurableFunction::new(
-            "id", &domain, &domain,
+            "id",
+            &domain,
+            &domain,
             &[("a".into(), "a".into()), ("b".into(), "b".into())],
-        ).unwrap();
-        let pf = pushforward("id*μ", &f, &mu, &domain, &domain);
+        )
+        .unwrap();
+        let pf = pushforward("id*μ", &f, &mu, &domain, &domain).unwrap();
         assert!((pf.measure_of(&Subset::from_slice(&["a"])) - 0.6).abs() < 1e-10);
         assert!((pf.measure_of(&Subset::from_slice(&["b"])) - 0.4).abs() < 1e-10);
     }
@@ -177,10 +174,13 @@ mod tests {
         let codomain = SigmaAlgebra::power_set(Subset::from_slice(&["x"]));
         let mu = Measure::uniform(&domain).unwrap();
         let f = MeasurableFunction::new(
-            "const", &domain, &codomain,
+            "const",
+            &domain,
+            &codomain,
             &[("a".into(), "x".into()), ("b".into(), "x".into())],
-        ).unwrap();
-        let pf = pushforward("const*μ", &f, &mu, &domain, &codomain);
+        )
+        .unwrap();
+        let pf = pushforward("const*μ", &f, &mu, &domain, &codomain).unwrap();
         assert!((pf.measure_of(&Subset::from_slice(&["x"])) - 1.0).abs() < 1e-10);
     }
 
@@ -190,10 +190,17 @@ mod tests {
         let codomain = SigmaAlgebra::power_set(Subset::from_slice(&["x", "y"]));
         let mu = Measure::counting(&domain);
         let f = MeasurableFunction::new(
-            "T", &domain, &codomain,
-            &[("a".into(), "x".into()), ("b".into(), "x".into()), ("c".into(), "y".into())],
-        ).unwrap();
-        let pf = pushforward("T*cnt", &f, &mu, &domain, &codomain);
+            "T",
+            &domain,
+            &codomain,
+            &[
+                ("a".into(), "x".into()),
+                ("b".into(), "x".into()),
+                ("c".into(), "y".into()),
+            ],
+        )
+        .unwrap();
+        let pf = pushforward("T*cnt", &f, &mu, &domain, &codomain).unwrap();
         assert!((pf.measure_of(&Subset::from_slice(&["x"])) - 2.0).abs() < 1e-10);
         assert!((pf.measure_of(&Subset::from_slice(&["y"])) - 1.0).abs() < 1e-10);
     }
