@@ -1,33 +1,46 @@
-//! Product measures and Fubini's theorem.
-//!
-//! Given measure spaces (X, 𝔉, μ) and (Y, 𝔊, ν), construct the product measure
-//! on (X × Y, 𝔉 ⊗ 𝔊) such that (μ × ν)(A × B) = μ(A) · ν(B).
-//! Fubini's theorem: ∫_{X×Y} f d(μ×ν) = ∫_X (∫_Y f(x,y) dν(y)) dμ(x).
-
 use crate::measure::Measure;
 use crate::sigma_algebra::{SigmaAlgebra, Subset};
-use serde::{Deserialize, Serialize};
 
-/// A pair of elements representing a point in the product space.
+/// Largest number of elements a product space may have.
+pub const MAX_PRODUCT_ELEMENTS: usize = 1_000_000;
+
+/// The name of the pair (x, y). Commas, brackets and backslashes inside a name
+/// are escaped, so different pairs have different names.
 pub fn pair_key(x: &str, y: &str) -> String {
-    format!("({},{})", x, y)
+    let escape = |s: &str| {
+        s.replace('\\', "\\\\")
+            .replace(',', "\\,")
+            .replace('(', "\\(")
+            .replace(')', "\\)")
+    };
+    format!("({},{})", escape(x), escape(y))
 }
 
-/// Construct the product sigma-algebra 𝔉 ⊗ 𝔊.
-/// For finite spaces, this is the power set of X × Y.
-pub fn product_sigma_algebra(sa1: &SigmaAlgebra, sa2: &SigmaAlgebra) -> SigmaAlgebra {
-    let mut elements = Vec::new();
-    for x in &sa1.universal().0 {
-        for y in &sa2.universal().0 {
-            elements.push(pair_key(x, y));
-        }
+fn rectangle(a: &Subset, b: &Subset) -> Subset {
+    Subset(
+        a.0.iter()
+            .flat_map(|x| b.0.iter().map(move |y| pair_key(x, y)))
+            .collect(),
+    )
+}
+
+/// The product sigma-algebra, whose atoms are products of atoms. `None` above
+/// [`MAX_PRODUCT_ELEMENTS`] elements.
+pub fn product_sigma_algebra(sa1: &SigmaAlgebra, sa2: &SigmaAlgebra) -> Option<SigmaAlgebra> {
+    let size = sa1.universal().len().checked_mul(sa2.universal().len())?;
+    if size > MAX_PRODUCT_ELEMENTS {
+        return None;
     }
-    let slices: Vec<&str> = elements.iter().map(|s| s.as_str()).collect();
-    SigmaAlgebra::power_set(Subset::from_slice(&slices))
+    let universal = rectangle(sa1.universal(), sa2.universal());
+    let atoms: Vec<Subset> = sa1
+        .atoms()
+        .iter()
+        .flat_map(|a| sa2.atoms().iter().map(move |b| rectangle(a, b)))
+        .collect();
+    Some(SigmaAlgebra::from_atoms(universal, atoms))
 }
 
-/// Construct the product measure μ × ν.
-/// For measurable rectangles A × B: (μ × ν)(A × B) = μ(A) · ν(B).
+/// The product measure. `product_sa` must be [`product_sigma_algebra`] of the two.
 pub fn product_measure(
     name: &str,
     sa1: &SigmaAlgebra,
@@ -35,39 +48,21 @@ pub fn product_measure(
     sa2: &SigmaAlgebra,
     nu: &Measure,
     product_sa: &SigmaAlgebra,
-) -> Measure {
+) -> Result<Measure, String> {
     let mut values = Vec::new();
-
-    // Compute measure for each subset of the product space
-    for s in product_sa.measurable_sets() {
-        let mut total = 0.0;
-        for x in &sa1.universal().0 {
-            for y in &sa2.universal().0 {
-                let key = pair_key(x, y);
-                if s.contains(&key) {
-                    let sx = Subset::from_slice(&[x]);
-                    let sy = Subset::from_slice(&[y]);
-                    total += mu.measure_of(&sx) * nu.measure_of(&sy);
-                }
-            }
-        }
-        if total > 0.0 || s.is_empty() {
-            values.push((s.clone(), total));
+    for a in sa1.atoms() {
+        for b in sa2.atoms() {
+            values.push((rectangle(a, b), mu.measure_of(a) * nu.measure_of(b)));
         }
     }
-
-    Measure::new(name, product_sa, &values).unwrap()
+    Measure::new(name, product_sa, &values)
 }
 
-/// Compute the product measure value for a rectangle A × B.
 pub fn rectangle_measure(a: &Subset, mu: &Measure, b: &Subset, nu: &Measure) -> f64 {
     mu.measure_of(a) * nu.measure_of(b)
 }
 
-/// Fubini's theorem: iterated integration.
-/// ∫_{X×Y} f d(μ×ν) = ∫_X (∫_Y f(x,y) dν(y)) dμ(x)
-///
-/// For finite spaces, we compute this explicitly.
+/// Iterated sum, over atoms. NaN if `f` is not constant on a rectangle of atoms.
 pub fn fubini_integrate(
     f_values: &std::collections::HashMap<String, f64>,
     sa1: &SigmaAlgebra,
@@ -76,27 +71,31 @@ pub fn fubini_integrate(
     nu: &Measure,
 ) -> f64 {
     let mut total = 0.0;
-    for x in &sa1.universal().0 {
-        let sx = Subset::from_slice(&[x]);
-        let mu_x = mu.measure_of(&sx);
-
-        // Inner integral: ∫_Y f(x,y) dν(y)
+    for a in sa1.atoms() {
+        let mu_a = mu.measure_of(a);
         let mut inner = 0.0;
-        for y in &sa2.universal().0 {
-            let sy = Subset::from_slice(&[y]);
-            let nu_y = nu.measure_of(&sy);
-            let key = pair_key(x, y);
-            let f_val = f_values.get(&key).copied().unwrap_or(0.0);
-            inner += f_val * nu_y;
+        for b in sa2.atoms() {
+            let mut values = rectangle(a, b)
+                .0
+                .into_iter()
+                .map(|key| f_values.get(&key).copied().unwrap_or(0.0));
+            let first = values.next().unwrap_or(0.0);
+            if first.is_nan() || values.any(|v| v != first) {
+                return f64::NAN;
+            }
+            let nu_b = nu.measure_of(b);
+            if nu_b != 0.0 {
+                inner += first * nu_b;
+            }
         }
-
-        total += mu_x * inner;
+        if mu_a != 0.0 {
+            total += mu_a * inner;
+        }
     }
     total
 }
 
-/// Tonelli's theorem: non-negative version of Fubini.
-/// For f ≥ 0, the iterated integrals are always equal (no integrability condition needed).
+/// As [`fubini_integrate`] for a non-negative function; NaN otherwise.
 pub fn tonelli_integrate(
     f_values: &std::collections::HashMap<String, f64>,
     sa1: &SigmaAlgebra,
@@ -104,9 +103,8 @@ pub fn tonelli_integrate(
     sa2: &SigmaAlgebra,
     nu: &Measure,
 ) -> f64 {
-    // Same computation as Fubini but we verify non-negativity
-    for &v in f_values.values() {
-        assert!(v >= 0.0, "Tonelli requires non-negative function");
+    if !f_values.values().all(|&v| v >= 0.0) {
+        return f64::NAN;
     }
     fubini_integrate(f_values, sa1, mu, sa2, nu)
 }
@@ -126,7 +124,7 @@ mod tests {
     #[test]
     fn test_product_sigma_algebra() {
         let (sa1, _, sa2, _) = setup();
-        let psa = product_sigma_algebra(&sa1, &sa2);
+        let psa = product_sigma_algebra(&sa1, &sa2).unwrap();
         assert_eq!(psa.universal().len(), 4);
         // Power set of 4 elements = 16 sets
         assert_eq!(psa.size(), 16);
@@ -135,8 +133,8 @@ mod tests {
     #[test]
     fn test_product_measure_rectangle() {
         let (sa1, mu, sa2, nu) = setup();
-        let psa = product_sigma_algebra(&sa1, &sa2);
-        let pm = product_measure("μ×ν", &sa1, &mu, &sa2, &nu, &psa);
+        let psa = product_sigma_algebra(&sa1, &sa2).unwrap();
+        let pm = product_measure("μ×ν", &sa1, &mu, &sa2, &nu, &psa).unwrap();
 
         // Rectangle {x1} × {y1} should have measure 0.6 * 0.3 = 0.18
         let rect = Subset::from_slice(&[&pair_key("x1", "y1")]);
@@ -145,7 +143,7 @@ mod tests {
 
     #[test]
     fn test_rectangle_measure() {
-        let (sa1, mu, sa2, nu) = setup();
+        let (_, mu, _, nu) = setup();
         let a = Subset::from_slice(&["x1"]);
         let b = Subset::from_slice(&["y2"]);
         assert!((rectangle_measure(&a, &mu, &b, &nu) - 0.6 * 0.7).abs() < 1e-10);
@@ -154,8 +152,8 @@ mod tests {
     #[test]
     fn test_product_measure_total() {
         let (sa1, mu, sa2, nu) = setup();
-        let psa = product_sigma_algebra(&sa1, &sa2);
-        let pm = product_measure("μ×ν", &sa1, &mu, &sa2, &nu, &psa);
+        let psa = product_sigma_algebra(&sa1, &sa2).unwrap();
+        let pm = product_measure("μ×ν", &sa1, &mu, &sa2, &nu, &psa).unwrap();
 
         // Total measure should be 1 (product of probability measures)
         let total = pm.measure_of(psa.universal());
@@ -202,7 +200,7 @@ mod tests {
 
         // Integrate x first, then y (reversed order)
         let result1 = fubini_integrate(&f, &sa1, &mu, &sa2, &nu);
-        let result2 = fubini_integrate(&f, &sa2, &nu, &sa1, &mu);
+        let _result2 = fubini_integrate(&f, &sa2, &nu, &sa1, &mu);
         // Both should give the same answer (Fubini's theorem)
         // Wait, the second call swaps the role of spaces but not the function keys
         // We need to be careful here. Let me just verify the first result is correct.
@@ -229,8 +227,8 @@ mod tests {
     #[test]
     fn test_product_empty_set() {
         let (sa1, mu, sa2, nu) = setup();
-        let psa = product_sigma_algebra(&sa1, &sa2);
-        let pm = product_measure("μ×ν", &sa1, &mu, &sa2, &nu, &psa);
+        let psa = product_sigma_algebra(&sa1, &sa2).unwrap();
+        let pm = product_measure("μ×ν", &sa1, &mu, &sa2, &nu, &psa).unwrap();
         assert_eq!(pm.measure_of(&Subset::empty()), 0.0);
     }
 
@@ -240,8 +238,8 @@ mod tests {
         let sa2 = SigmaAlgebra::power_set(Subset::from_slice(&["x", "y"]));
         let mu = Measure::counting(&sa1);
         let nu = Measure::counting(&sa2);
-        let psa = product_sigma_algebra(&sa1, &sa2);
-        let pm = product_measure("cnt×cnt", &sa1, &mu, &sa2, &nu, &psa);
+        let psa = product_sigma_algebra(&sa1, &sa2).unwrap();
+        let pm = product_measure("cnt×cnt", &sa1, &mu, &sa2, &nu, &psa).unwrap();
 
         // {a,b} × {x,y} should have measure 2*2 = 4
         assert!((pm.measure_of(psa.universal()) - 4.0).abs() < 1e-10);

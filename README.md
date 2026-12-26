@@ -1,22 +1,20 @@
 # lau-measure-agents
 
-**Measure theory for agents — the rigorous foundation of integration and probability**
+**Measure theory on finite sets only: every sum is finite, and Lebesgue measure covers just intervals and boxes.**
 
-A Rust library implementing measure theory from the ground up: σ-algebras, measures, Lebesgue measure, measurable functions, the Lebesgue integral with convergence theorems, product measures with Fubini's theorem, Radon-Nikodym derivatives, Lebesgue decomposition, Riesz representation, pushforward measures, and agent belief-state systems built on these foundations.
-
-134 tests · 12 modules · ~3,600 LOC
+A Rust library for sigma-algebras, measures, integrals, product measures, Radon-Nikodym derivatives, Lebesgue decomposition, Riesz representation, pushforwards and agent belief states on finite spaces.
 
 ---
 
 ## What This Does
 
-Measure theory is the **rigorous mathematical framework** underlying probability, integration, and analysis. This library implements it computationally for finite/discrete spaces:
+Measure theory underlies probability, integration and analysis. This library computes it for finite spaces, where a sigma-algebra is a partition into atoms and a measure is one weight per atom:
 
 - **σ-algebras** — collections of measurable sets, closed under complements and countable unions; generated from arbitrary subsets; validated for closure properties
 - **Measures** — non-negative countably additive set functions: counting, Dirac (point mass), uniform, probability measures; signed measures with Jordan decomposition
 - **Lebesgue measure** — intervals, boxes in ℝⁿ, outer measure approximation, simple function integration
 - **Measurable functions** — maps between measurable spaces with validated preimages; indicator functions, simple functions
-- **Lebesgue integral** — integration of real-valued functions over measure spaces; convergence theorems (MCT, Fatou, DCT); Hölder's inequality; Lᵖ norms
+- **Lebesgue integral** — integration of real-valued functions over measure spaces; the convergence theorems for finite lists (read as staying at their last term); Hölder's inequality; Lᵖ norms
 - **Product measures** — Fubini's theorem for iterated integration; Tonelli's theorem for non-negative functions
 - **Radon-Nikodym theorem** — density functions dν/dμ when ν ≪ μ; chain rule; log-derivative; Bayesian belief updates
 - **Lebesgue decomposition** — ν = ν_ac + ν_singular relative to a reference measure; Hahn decomposition for signed measures
@@ -35,7 +33,7 @@ Probability is just measure theory where μ(Ω) = 1. Every probabilistic concept
 3. **Belief updates = Radon-Nikodym derivatives** (Bayes' rule is dπ(·|obs)/dπ)
 4. **Expected utility = Lebesgue integral** of utility against belief
 
-This gives agents a **mathematically rigorous** foundation for reasoning under uncertainty.
+An integral or measure that is not defined (a set that is not measurable, a function that is not constant on an atom) comes back as NaN, never as 0.
 
 ---
 
@@ -45,8 +43,10 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-lau-measure-agents = { git = "https://github.com/SuperInstance/lau-measure-agents" }
+lau-measure-agents = "0.2"
 ```
+
+See crates.io for the published versions.
 
 ### Dependencies
 
@@ -73,19 +73,16 @@ let weather = Measure::probability(&algebra, &[
 ]).unwrap();
 
 // --- Measurable function (observation) ---
-let obs = MeasurableFunction::new(
-    "sky_obs",
-    &algebra, &algebra,
-    &[
-        ("sunny".into(), "bright".into()),
-        ("cloudy".into(), "dim".into()),
-        ("rainy".into(), "dim".into()),
-    ],
-).unwrap();
+let sky = SigmaAlgebra::power_set(Subset::from_slice(&["bright", "dim"]));
+let obs_fn = MeasurableFunction::new("sky_obs", &algebra, &sky, &[
+    ("sunny".into(), "bright".into()),
+    ("cloudy".into(), "dim".into()),
+    ("rainy".into(), "dim".into()),
+]).unwrap();
 
 // Preimage: obs⁻¹({"dim"}) = {"cloudy", "rainy"}
 let dim_set = Subset::from_slice(&["dim"]);
-let preimage = obs.preimage(&dim_set);
+assert_eq!(obs_fn.preimage(&dim_set), Subset::from_slice(&["cloudy", "rainy"]));
 
 // --- Lebesgue integral ---
 let utility = RealValuedFunction::new(vec![
@@ -100,21 +97,23 @@ let belief = BeliefState::uniform(&space);
 let utility_fn = UtilityFunction::new(vec![
     ("sunny", 10.0), ("cloudy", 3.0), ("rainy", -2.0),
 ]);
-let agent = Agent::new("planner", &space, &utility_fn, &[
-    ("sunny", "bright"), ("cloudy", "dim"), ("rainy", "dim"),
+let model = ObservationModel::new("sky", &[
+    ("sunny".into(), "bright".into()),
+    ("cloudy".into(), "dim".into()),
+    ("rainy".into(), "dim".into()),
 ]);
+let agent = Agent::new("planner", model, utility_fn);
 let eu = agent.expected_utility(&belief, &space);
 
 // --- Pushforward measure ---
-let pushed = pushforward("sky_dist", &obs, &weather, &algebra, &algebra);
+let pushed = pushforward("sky_dist", &obs_fn, &weather, &algebra, &sky).unwrap();
+assert!((pushed.measure_of(&dim_set) - 0.5).abs() < 1e-12);
 
-// --- Radon-Nikodym (Bayes' rule) ---
+// --- Radon-Nikodym ---
 let prior = Measure::uniform(&algebra).unwrap();
-let posterior = Measure::probability(&algebra, &[
-    ("sunny".into(), 0.7), ("cloudy".into(), 0.2), ("rainy".into(), 0.1),
-]).unwrap();
-let rn = RadonNikodymDerivative::compute(&posterior, &prior, &algebra);
-// dν/dμ is the Bayes factor
+let elements: Vec<String> = vec!["sunny".into(), "cloudy".into(), "rainy".into()];
+let rn = RadonNikodymDerivative::compute(&weather, &prior, &elements).unwrap();
+assert!((rn.eval("sunny") - 1.5).abs() < 1e-12);
 ```
 
 ---
@@ -137,7 +136,8 @@ let rn = RadonNikodymDerivative::compute(&posterior, &prior, &algebra);
 | `SigmaAlgebra::power_set(universal)` | 2^Ω — the finest σ-algebra |
 | `SigmaAlgebra::generate(universal, generators)` | Generated σ-algebra (smallest containing generators) |
 | `sa.is_measurable(s)` | Check if a set is in the σ-algebra |
-| `sa.validate()` | Verify closure under complement and countable union |
+| `sa.validate()` | Check the atoms partition the space |
+| `sa.atoms()` | The atoms; `measurable_sets()` lists all sets up to 16 atoms |
 | `MeasurableSpace` | A set equipped with a σ-algebra |
 
 ### `measure` — Measures
@@ -150,18 +150,18 @@ let rn = RadonNikodymDerivative::compute(&posterior, &prior, &algebra);
 | `Measure::dirac(algebra, point)` | Dirac measure: δ_x(A) = 1 if x ∈ A |
 | `Measure::uniform(algebra)` | Uniform probability measure |
 | `Measure::probability(algebra, weights)` | Weighted probability measure |
-| `m.measure_of(set)` | μ(A) — measure of a set |
+| `m.measure_of(set)` | μ(A), or NaN if A is not measurable |
 | `m.total_mass()` | μ(Ω) |
 | `m.is_probability()` | Check μ(Ω) = 1 |
 | `m.is_finite()` | Check μ(Ω) < ∞ |
 | `m.is_absolutely_continuous_wrt(other)` | Check ν ≪ μ |
 | `m.is_singular_with(other)` | Check ν ⊥ μ |
-| `m.scale(c)` | c · μ |
-| `m.add(other)` | μ + ν |
-| `SignedMeasure` | A signed measure (allows negative values) |
+| `m.scale(c)` | c · μ, `None` if not a measure |
+| `m.add(other)` | μ + ν, `None` if the sigma-algebras differ |
+| `SignedMeasure` | A signed measure on disjoint pieces |
 | `sm.jordan_decomposition()` | μ = μ⁺ - μ⁻ (Jordan decomposition) |
 
-### `lebesgue` — Lebesgue Measure on ℝⁿ
+### `lebesgue` — intervals and boxes
 
 | Type / Function | Description |
 |---|---|
@@ -171,11 +171,11 @@ let rn = RadonNikodymDerivative::compute(&posterior, &prior, &algebra);
 | `Interval::complement(lo, hi)` | Complement within bounds |
 | `Box` | A box in ℝⁿ (Cartesian product of intervals) |
 | `Box::volume()` | ∏(b_i - a_i) (Lebesgue measure of box) |
-| `LebesgueMeasure` | Approximate Lebesgue measure on ℝⁿ |
+| `LebesgueMeasure` | Lengths and volumes of intervals and boxes |
 | `lm.measure_box(b)` | Volume of a box |
-| `lm.outer_measure_approx(points, ε)` | Outer measure approximation |
+| `lm.outer_measure_approx(points, ε)` | Length of the ε-neighbourhood of the points |
 | `SimpleIntervalFunction` | Piecewise constant on intervals |
-| `sif.integrate()` | ∫ f dλ over its support |
+| `sif.integrate()` | ∫ f dλ; where pieces overlap the first counts |
 
 ### `measurable_function` — Measurable Functions
 
@@ -198,45 +198,45 @@ let rn = RadonNikodymDerivative::compute(&posterior, &prior, &algebra);
 | `RealValuedFunction` | A function f: Ω → ℝ on a finite space |
 | `integrate(f, mu)` | ∫ f dμ — Lebesgue integral |
 | `integrate_over(f, mu, set)` | ∫_A f dμ — integral over a subset |
-| `monotone_convergence(f_n, mu)` | Verify MCT: lim ∫ fₙ dμ = ∫ lim fₙ dμ |
-| `fatou_lemma(f_n, mu)` | Fatou: ∫ lim inf fₙ ≤ lim inf ∫ fₙ |
-| `dominated_convergence(f_n, mu, g)` | DCT: if \|fₙ\| ≤ g, swap limit and integral |
-| `holders_inequality(f, g, mu, p, q)` | Hölder: \|fg\|₁ ≤ \|f\|_p · \|g\|_q |
+| `monotone_convergence(f_n, mu)` | Integrals of a non-decreasing list and the last one |
+| `fatou_lemma(f_n, mu)` | Both sides of Fatou for a list that stays at its last term |
+| `dominated_convergence(f_n, g, mu)` | As above, checking \|fₙ\| ≤ g |
+| `holders_inequality(f, g, mu, p)` | The three numbers of Hölder, p > 1 |
 | `lp_norm(f, mu, p)` | Lᵖ norm (\|f\|_p = (∫ \|f\|ᵖ dμ)^{1/p}) |
 
 ### `product` — Product Measures & Fubini's Theorem
 
 | Function | Description |
 |---|---|
-| `product_sigma_algebra(sa1, sa2)` | Construct 𝔉 ⊗ 𝔊 |
-| `product_measure(mu1, mu2)` | Construct μ × ν |
-| `rectangle_measure(mu1, mu2, A, B)` | (μ × ν)(A × B) = μ(A) · ν(B) |
-| `fubini_integrate(f, mu1, mu2)` | ∫∫ f d(μ × ν) = ∫ (∫ f(x,y) dν) dμ |
-| `tonelli_integrate(f, mu1, mu2)` | Tonelli's theorem (non-negative case) |
+| `product_sigma_algebra(sa1, sa2)` | 𝔉 ⊗ 𝔊 |
+| `product_measure(name, sa1, mu, sa2, nu, product)` | μ × ν |
+| `rectangle_measure(a, mu, b, nu)` | μ(A) · ν(B) |
+| `fubini_integrate(f, sa1, mu, sa2, nu)` | Iterated sum |
+| `tonelli_integrate(f, sa1, mu, sa2, nu)` | Non-negative case |
 
 ### `radon_nikodym` — Radon-Nikodym Theorem
 
 | Type / Function | Description |
 |---|---|
 | `RadonNikodymDerivative` | dν/dμ — the density function |
-| `RadonNikodymDerivative::compute(nu, mu, algebra)` | Compute dν/dμ element-by-element |
+| `RadonNikodymDerivative::compute(nu, mu, elements)` | Compute dν/dμ atom by atom |
 | `rn.eval(elem)` | Evaluate dν/dμ at a point |
 | `rn.verify(nu, mu, sets)` | Verify ν(A) = ∫_A (dν/dμ) dμ for test sets |
 | `rn.chain_rule(other)` | Chain rule: dλ/dμ = (dλ/dν)(dν/dμ) |
 | `rn.log_derivative()` | log(dν/dμ) — log-likelihood ratio |
 | `BeliefUpdate` | Bayesian update: prior → posterior via likelihood |
-| `BeliefUpdate::from_likelihood(prior, likelihood, algebra)` | Bayes' rule as Radon-Nikodym |
+| `BeliefUpdate::from_likelihood(likelihood, prior, elements)` | Bayes' rule |
 
 ### `decomposition` — Lebesgue & Hahn Decomposition
 
 | Type / Function | Description |
 |---|---|
 | `LebesgueDecomposition` | ν = ν_ac + ν_singular |
-| `LebesgueDecomposition::compute(nu, mu)` | Decompose ν relative to μ |
+| `LebesgueDecomposition::compute(nu, mu)` | Decompose ν relative to μ, `None` if sigma-algebras differ |
 | `ld.verify(nu, elements)` | Verify decomposition correctness |
 | `ld.is_pure()` | Check if purely AC, purely singular, or mixed |
 | `HahnDecomposition` | Ω = P ∪ N for a signed measure |
-| `HahnDecomposition::compute(signed_measure)` | Find positive and negative sets |
+| `HahnDecomposition::compute(values)` | Positive and negative points |
 
 ### `riesz` — Riesz Representation Theorem
 
@@ -248,8 +248,8 @@ let rn = RadonNikodymDerivative::compute(&posterior, &prior, &algebra);
 | `lf.is_positive()` | Check L(f) ≥ 0 for f ≥ 0 |
 | `lf.norm()` | Operator norm of L |
 | `RieszRepresentation` | The representing measure μ where L(f) = ∫ f dμ |
-| `RieszRepresentation::represent(functional)` | Recover μ from L |
-| `RieszRepresentation::verify(functional, measure)` | Verify L(f) = ∫ f dμ |
+| `RieszRepresentation::represent(functional, sa)` | Recover μ from L |
+| `rr.verify(functional, test_functions)` | Check L(f) = ∫ f dμ |
 
 ### `pushforward` — Pushforward Measure
 
@@ -257,8 +257,8 @@ let rn = RadonNikodymDerivative::compute(&posterior, &prior, &algebra);
 |---|---|
 | `pushforward(name, f, mu, domain, codomain)` | T\*μ where (T\*μ)(B) = μ(f⁻¹(B)) |
 | `pushforward_probability(name, f, mu, domain, codomain)` | Pushforward of a probability measure |
-| `pullback(set, f)` | f⁻¹(A) — pullback of a measurable set |
-| `change_of_variables(f, mu, domain, codomain, g)` | ∫ g d(T\*μ) = ∫ (g ∘ T) dμ |
+| `pullback(name, f, nu, domain, codomain)` | A ↦ ν(f(A)), only when atom images are disjoint |
+| `change_of_variables(g, f, mu, elements)` | ∫ (g ∘ f) dμ |
 
 ### `agent` — Agent Systems
 
@@ -285,10 +285,10 @@ let rn = RadonNikodymDerivative::compute(&posterior, &prior, &algebra);
 
 ### Architecture
 
-```
+```text
 sigma_algebra (measurable sets, σ-algebra generation)
     ├── measure (non-negative measures, signed measures)
-    │   ├── lebesgue (intervals, boxes, Lebesgue measure on ℝⁿ)
+    │   ├── lebesgue (intervals and boxes)
     │   ├── product (product measures, Fubini/Tonelli)
     │   ├── radon_nikodym (densities, Bayes updates)
     │   ├── decomposition (Lebesgue/Hahn decomposition)
@@ -303,18 +303,18 @@ sigma_algebra (measurable sets, σ-algebra generation)
 
 All constructions work over **finite sets** with explicit enumeration. A σ-algebra on a finite set is just a collection of subsets closed under complement and union. This makes every operation computable:
 
-- Measure: stored as a HashMap from sets to values
+- Measure: one weight per atom
 - Integral: sum over elements weighted by measure
 - Radon-Nikodym: ratio of measure values element-by-element
 - Fubini: double sum (iterating over product space)
 
 ### Sigma-Algebra Generation
 
-Given generators {A₁, A₂, ...}, the generated σ-algebra is the smallest collection containing them that's closed under complement and countable union. For finite sets, we compute this by iterative closure: start with generators + ∅ + Ω, then repeatedly add complements and unions until stable.
+Given generators {A₁, A₂, ...}, two points share an atom when every generator treats them alike. The measurable sets are the unions of atoms.
 
 ### Bayesian Updates as Radon-Nikodym
 
-Bayes' rule says: P(A|obs) ∝ P(obs|A) · P(A). In measure-theoretic terms, the posterior dπ(·|obs) is the Radon-Nikodym derivative of the pushforward times the prior, normalized. This is exactly `BeliefUpdate::from_likelihood`.
+Bayes' rule says: P(A|obs) ∝ P(obs|A) · P(A). `BeliefUpdate::from_likelihood` returns the density of the posterior with respect to the prior: the likelihood divided by the total.
 
 ---
 
@@ -372,9 +372,13 @@ This connects functional analysis to measure theory.
 cargo test
 ```
 
-134 tests: σ-algebra closure validation, measure additivity, Lebesgue measure on intervals/boxes, measurability verification, integral computation, convergence theorem verification, product measure correctness, Radon-Nikodym computation, decomposition verification, Riesz representation, pushforward correctness, and agent belief updates.
+`tests/reference.rs` compares results with element-by-element sums. The unit tests cover σ-algebra closure validation, measure additivity, Lebesgue measure on intervals/boxes, measurability verification, integral computation, convergence theorem verification, product measure correctness, Radon-Nikodym computation, decomposition verification, Riesz representation, pushforward correctness, and agent belief updates.
 
 ---
+
+## Version history
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

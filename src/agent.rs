@@ -7,11 +7,9 @@
 //! - Expected utility as Lebesgue integral
 
 use crate::integral::{integrate, RealValuedFunction};
-use crate::lebesgue::Interval;
 use crate::measurable_function::MeasurableFunction;
 use crate::measure::Measure;
-use crate::pushforward::pushforward;
-use crate::radon_nikodym::{BeliefUpdate, RadonNikodymDerivative};
+use crate::radon_nikodym::BeliefUpdate;
 use crate::sigma_algebra::{MeasurableSpace, SigmaAlgebra, Subset};
 use serde::{Deserialize, Serialize};
 
@@ -27,11 +25,12 @@ impl AgentStateSpace {
     /// Create a discrete agent state space.
     pub fn discrete(name: &str, elements: &[&str]) -> Self {
         let universal = Subset::from_slice(elements);
+        let sa_elements = universal.0.iter().cloned().collect();
         let sa = SigmaAlgebra::power_set(universal);
         AgentStateSpace {
             name: name.to_string(),
             space: MeasurableSpace::new(sa),
-            elements: elements.iter().map(|s| s.to_string()).collect(),
+            elements: sa_elements,
         }
     }
 
@@ -162,8 +161,8 @@ impl ObservationModel {
             .elements
             .iter()
             .map(|s| {
-                let obs = self.mapping.get(s).map(|s| s.as_str()).unwrap_or("");
-                (s.as_str(), if obs == observation { 1.0 } else { 0.0 })
+                let obs = self.mapping.get(s).map(|s| s.as_str());
+                (s.as_str(), if obs == Some(observation) { 1.0 } else { 0.0 })
             })
             .collect();
         RealValuedFunction::new(values)
@@ -210,7 +209,7 @@ impl UtilityFunction {
     }
 
     /// Expected utility under a belief state.
-    pub fn expected_utility(&self, belief: &BeliefState, space: &AgentStateSpace) -> f64 {
+    pub fn expected_utility(&self, belief: &BeliefState, _space: &AgentStateSpace) -> f64 {
         let f = RealValuedFunction {
             values: self.values.clone(),
         };
@@ -263,10 +262,6 @@ mod tests {
 
     fn world_space() -> AgentStateSpace {
         AgentStateSpace::discrete("world", &["sunny", "cloudy", "rainy"])
-    }
-
-    fn obs_space() -> AgentStateSpace {
-        AgentStateSpace::discrete("obs", &["bright", "dim"])
     }
 
     #[test]

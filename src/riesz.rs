@@ -103,6 +103,13 @@ impl RieszRepresentation {
             return Err("Functional must be positive for Riesz representation".to_string());
         }
 
+        if functional
+            .basis_values
+            .iter()
+            .any(|(e, &v)| v != 0.0 && !sa.universal().contains(e))
+        {
+            return Err("The functional has weight outside the space".to_string());
+        }
         let elements: Vec<String> = sa.universal().0.iter().cloned().collect();
         let values: Vec<(Subset, f64)> = elements
             .iter()
@@ -127,6 +134,9 @@ impl RieszRepresentation {
         functional: &LinearFunctional,
         test_functions: &[std::collections::HashMap<String, f64>],
     ) -> bool {
+        if test_functions.is_empty() {
+            return false;
+        }
         for f in test_functions {
             let l_val = functional.evaluate(f);
             let int_val: f64 = f
@@ -136,7 +146,7 @@ impl RieszRepresentation {
                     f_val * self.measure.measure_of(&singleton)
                 })
                 .sum();
-            if (l_val - int_val).abs() > 1e-10 {
+            if !matches!((l_val - int_val).abs(), e if e <= 1e-10) {
                 return false;
             }
         }

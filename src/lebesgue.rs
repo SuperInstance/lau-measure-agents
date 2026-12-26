@@ -15,8 +15,8 @@ pub struct Interval {
 
 impl Interval {
     pub fn new(left: f64, right: f64) -> Result<Self, String> {
-        if left > right {
-            return Err(format!("left ({}) > right ({})", left, right));
+        if !(left.is_finite() && right.is_finite() && left <= right) {
+            return Err(format!("not an interval: [{}, {}]", left, right));
         }
         Ok(Interval { left, right })
     }
@@ -59,12 +59,12 @@ impl Interval {
         if self.left > min_val {
             result.push(Interval {
                 left: min_val,
-                right: self.left,
+                right: self.left.min(max_val),
             });
         }
         if self.right < max_val {
             result.push(Interval {
-                left: self.right,
+                left: self.right.max(min_val),
                 right: max_val,
             });
         }
@@ -124,6 +124,13 @@ impl Box {
 }
 
 /// Lebesgue measure on R (using interval representation).
+/// All end points in order.
+fn breakpoints<'a>(intervals: impl Iterator<Item = &'a Interval>) -> Vec<f64> {
+    let mut ends: Vec<f64> = intervals.flat_map(|i| [i.left, i.right]).collect();
+    ends.sort_by(f64::total_cmp);
+    ends
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LebesgueMeasure {
     dimension: usize,
@@ -135,33 +142,45 @@ impl LebesgueMeasure {
     }
 
     /// Measure of a box.
+    /// NaN if the box has another dimension.
     pub fn measure_box(&self, b: &Box) -> f64 {
         if b.dimension() != self.dimension {
-            return 0.0;
+            return f64::NAN;
         }
         b.volume()
     }
 
-    /// Measure of an interval (1D case).
+    /// NaN unless this is the measure on the line.
     pub fn measure_interval(&self, i: &Interval) -> f64 {
         if self.dimension != 1 {
-            panic!("Use measure_box for higher dimensions");
+            return f64::NAN;
         }
         i.length()
     }
 
-    /// Measure of a countable union of disjoint intervals.
+    /// Length of the union: overlaps are counted once.
     pub fn measure_disjoint_intervals(&self, intervals: &[Interval]) -> f64 {
-        intervals.iter().map(|i| i.length()).sum()
+        let ends = breakpoints(intervals.iter());
+        ends.windows(2)
+            .filter(|w| {
+                let mid = w[0] / 2.0 + w[1] / 2.0;
+                intervals.iter().any(|i| i.contains(mid))
+            })
+            .map(|w| w[1] - w[0])
+            .fold(0.0, |x, y| x + y)
     }
 
-    /// Outer measure of a set of points (approximated by covering with intervals).
+    /// Length of the union of the `epsilon`-wide intervals centred on the points.
+    /// NaN for a negative `epsilon` or a non-finite input.
     pub fn outer_measure_approx(&self, points: &[f64], epsilon: f64) -> f64 {
+        if !(epsilon.is_finite() && epsilon >= 0.0) || points.iter().any(|p| !p.is_finite()) {
+            return f64::NAN;
+        }
         if points.is_empty() {
             return 0.0;
         }
         let mut sorted = points.to_vec();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        sorted.sort_by(f64::total_cmp);
 
         let mut total = 0.0;
         let mut i = 0;
@@ -206,16 +225,21 @@ impl SimpleIntervalFunction {
     }
 
     /// Lebesgue integral of this simple function w.r.t. Lebesgue measure.
+    /// Integral of [`Self::eval`]: where pieces overlap, the first one counts.
     pub fn integrate(&self) -> f64 {
-        self.pieces
-            .iter()
-            .map(|(interval, val)| interval.length() * val)
-            .sum()
+        breakpoints(self.pieces.iter().map(|(i, _)| i))
+            .windows(2)
+            .map(|w| (w[1] - w[0]) * self.eval(w[0] / 2.0 + w[1] / 2.0))
+            .fold(0.0, |x, y| x + y)
     }
 
-    /// Supremum.
     pub fn supremum(&self) -> f64 {
-        self.pieces.iter().map(|(_, v)| *v).fold(0.0_f64, f64::max)
+        let ends = breakpoints(self.pieces.iter().map(|(i, _)| i));
+        ends.windows(2)
+            .map(|w| w[0] / 2.0 + w[1] / 2.0)
+            .chain(ends.iter().copied())
+            .map(|x| self.eval(x))
+            .fold(0.0_f64, f64::max)
     }
 }
 

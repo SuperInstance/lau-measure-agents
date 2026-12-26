@@ -38,3 +38,7 @@ pub use pushforward::*;
 pub use radon_nikodym::*;
 pub use riesz::*;
 pub use sigma_algebra::*;
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

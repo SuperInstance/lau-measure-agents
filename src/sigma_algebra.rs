@@ -4,7 +4,7 @@
 //! closed under complements and countable unions (hence also countable intersections).
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 /// A set element represented as a string for generality.
@@ -77,144 +77,119 @@ impl Subset {
 /// A sigma-algebra on a finite (or countably represented) set.
 ///
 /// Stores the universal set and the collection of measurable subsets.
+/// A sigma-algebra on a finite set, stored as its atoms: the measurable sets
+/// are exactly the unions of atoms, so they never have to be listed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SigmaAlgebra {
-    /// The universal set (the "space" Ω).
     universal: Subset,
-    /// The measurable sets (must contain ∅ and Ω, closed under complement and countable union).
-    measurable_sets: HashSet<Subset>,
+    atoms: Vec<Subset>,
+}
+
+/// Is `s` exactly a union of some of the disjoint `blocks`?
+pub(crate) fn is_union_of<'a>(s: &Subset, blocks: impl Iterator<Item = &'a Subset>) -> bool {
+    let mut covered = 0;
+    for block in blocks {
+        let inside = block.0.iter().filter(|e| s.0.contains(*e)).count();
+        if inside == block.len() {
+            covered += inside;
+        } else if inside > 0 {
+            return false;
+        }
+    }
+    covered == s.len()
 }
 
 impl SigmaAlgebra {
-    /// Create the trivial sigma-algebra {∅, Ω}.
+    /// Largest number of atoms for which [`Self::measurable_sets`] lists the sets.
+    pub const MAX_LISTED_ATOMS: usize = 16;
+
     pub fn trivial(universal: Subset) -> Self {
-        let mut measurable_sets = HashSet::new();
-        measurable_sets.insert(Subset::empty());
-        measurable_sets.insert(universal.clone());
-        SigmaAlgebra {
-            universal,
-            measurable_sets,
-        }
+        let atoms = if universal.is_empty() {
+            vec![]
+        } else {
+            vec![universal.clone()]
+        };
+        SigmaAlgebra { universal, atoms }
     }
 
-    /// Create the power set sigma-algebra (all subsets are measurable).
     pub fn power_set(universal: Subset) -> Self {
-        let elems: Vec<Element> = universal.0.iter().cloned().collect();
-        let n = elems.len();
-        let mut measurable_sets = HashSet::new();
-        // Generate all 2^n subsets
-        for mask in 0u64..(1u64 << n) {
-            let mut s = BTreeSet::new();
-            for i in 0..n {
-                if mask & (1u64 << i) != 0 {
-                    s.insert(elems[i].clone());
-                }
-            }
-            measurable_sets.insert(Subset(s));
-        }
-        SigmaAlgebra {
-            universal,
-            measurable_sets,
-        }
+        let atoms = universal
+            .0
+            .iter()
+            .map(|e| Subset(BTreeSet::from([e.clone()])))
+            .collect();
+        SigmaAlgebra { universal, atoms }
     }
 
-    /// Generate the sigma-algebra from a collection of generator sets.
-    /// This computes the smallest sigma-algebra containing the generators.
+    /// The smallest sigma-algebra containing the generators. Elements of a
+    /// generator that are outside `universal` are ignored.
     pub fn generate(universal: Subset, generators: &[Subset]) -> Self {
-        let mut alg = HashSet::new();
-        alg.insert(Subset::empty());
-        alg.insert(universal.clone());
-
-        // Add generators
-        for g in generators {
-            alg.insert(g.clone());
-            alg.insert(g.complement(&universal));
+        // Two elements share an atom when every generator treats them alike.
+        let mut blocks: BTreeMap<Vec<bool>, BTreeSet<Element>> = BTreeMap::new();
+        for e in &universal.0 {
+            let signature = generators.iter().map(|g| g.0.contains(e)).collect();
+            blocks.entry(signature).or_default().insert(e.clone());
         }
-
-        // Close under finite unions, intersections, complements
-        // For finite spaces, iterating to fixed point suffices
-        let mut changed = true;
-        while changed {
-            changed = false;
-            let current: Vec<Subset> = alg.iter().cloned().collect();
-            for i in 0..current.len() {
-                for j in i..current.len() {
-                    let u = current[i].union(&current[j]);
-                    if !alg.contains(&u) {
-                        alg.insert(u);
-                        changed = true;
-                    }
-                    let inter = current[i].intersection(&current[j]);
-                    if !alg.contains(&inter) {
-                        alg.insert(inter);
-                        changed = true;
-                    }
-                }
-                let comp = current[i].complement(&universal);
-                if !alg.contains(&comp) {
-                    alg.insert(comp);
-                    changed = true;
-                }
-            }
-        }
-
-        SigmaAlgebra {
-            universal,
-            measurable_sets: alg,
-        }
+        let mut atoms: Vec<Subset> = blocks.into_values().map(Subset).collect();
+        atoms.sort();
+        SigmaAlgebra { universal, atoms }
     }
 
-    /// The universal set.
+    /// `atoms` must partition `universal`.
+    pub(crate) fn from_atoms(universal: Subset, mut atoms: Vec<Subset>) -> Self {
+        atoms.retain(|a| !a.is_empty());
+        atoms.sort();
+        SigmaAlgebra { universal, atoms }
+    }
+
     pub fn universal(&self) -> &Subset {
         &self.universal
     }
 
-    /// Number of measurable sets.
+    pub fn atoms(&self) -> &[Subset] {
+        &self.atoms
+    }
+
+    /// The atom holding `elem`, if it is in the space.
+    pub fn atom_of(&self, elem: &str) -> Option<&Subset> {
+        self.atoms.iter().find(|a| a.contains(elem))
+    }
+
+    /// Number of measurable sets, `usize::MAX` if it does not fit.
     pub fn size(&self) -> usize {
-        self.measurable_sets.len()
+        u32::try_from(self.atoms.len())
+            .ok()
+            .and_then(|n| 1usize.checked_shl(n))
+            .unwrap_or(usize::MAX)
     }
 
-    /// Is a given subset measurable?
     pub fn is_measurable(&self, s: &Subset) -> bool {
-        self.measurable_sets.contains(s)
+        is_union_of(s, self.atoms.iter())
     }
 
-    /// All measurable sets.
-    pub fn measurable_sets(&self) -> &HashSet<Subset> {
-        &self.measurable_sets
+    /// All measurable sets, or `None` above [`Self::MAX_LISTED_ATOMS`] atoms.
+    pub fn measurable_sets(&self) -> Option<Vec<Subset>> {
+        if self.atoms.len() > Self::MAX_LISTED_ATOMS {
+            return None;
+        }
+        let mut sets = vec![Subset::empty()];
+        for atom in &self.atoms {
+            let with: Vec<Subset> = sets.iter().map(|s| s.union(atom)).collect();
+            sets.extend(with);
+        }
+        Some(sets)
     }
 
-    /// Validate sigma-algebra axioms.
+    /// The atoms are non-empty, disjoint and cover the space. Useful after loading.
     pub fn validate(&self) -> bool {
-        // Must contain empty set
-        if !self.measurable_sets.contains(&Subset::empty()) {
-            return false;
-        }
-        // Must contain universal set
-        if !self.measurable_sets.contains(&self.universal) {
-            return false;
-        }
-        // Closed under complements
-        for s in &self.measurable_sets {
-            let comp = s.complement(&self.universal);
-            if !self.measurable_sets.contains(&comp) {
-                return false;
-            }
-        }
-        // Closed under finite unions (implies countable for finite spaces)
-        let sets: Vec<&Subset> = self.measurable_sets.iter().collect();
-        for i in 0..sets.len() {
-            for j in i..sets.len() {
-                let u = sets[i].union(sets[j]);
-                if !self.measurable_sets.contains(&u) {
-                    return false;
-                }
-            }
-        }
-        true
+        let mut seen = BTreeSet::new();
+        self.atoms
+            .iter()
+            .all(|a| !a.is_empty() && a.0.iter().all(|e| seen.insert(e)))
+            && seen.len() == self.universal.len()
+            && seen.iter().all(|e| self.universal.0.contains(*e))
     }
 
-    /// Countable union of measurable sets.
     pub fn countable_union(&self, sets: &[Subset]) -> Result<Subset, String> {
         let mut result = Subset::empty();
         for s in sets {
@@ -226,11 +201,7 @@ impl SigmaAlgebra {
         Ok(result)
     }
 
-    /// Countable intersection of measurable sets.
     pub fn countable_intersection(&self, sets: &[Subset]) -> Result<Subset, String> {
-        if sets.is_empty() {
-            return Ok(self.universal.clone());
-        }
         let mut result = self.universal.clone();
         for s in sets {
             if !self.is_measurable(s) {
@@ -241,7 +212,6 @@ impl SigmaAlgebra {
         Ok(result)
     }
 
-    /// Complement of a measurable set.
     pub fn complement(&self, s: &Subset) -> Result<Subset, String> {
         if !self.is_measurable(s) {
             return Err("Set is not measurable".to_string());
@@ -250,7 +220,6 @@ impl SigmaAlgebra {
     }
 }
 
-/// A measurable space: a set equipped with a sigma-algebra.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeasurableSpace {
     algebra: SigmaAlgebra,

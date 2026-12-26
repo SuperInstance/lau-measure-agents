@@ -28,15 +28,18 @@ impl MeasurableFunction {
 
         // Check that every domain element is mapped
         for elem in &domain.universal().0 {
-            if !map.contains_key(elem) {
-                return Err(format!("Domain element '{}' not mapped", elem));
+            match map.get(elem) {
+                None => return Err(format!("Domain element '{}' not mapped", elem)),
+                Some(v) if !codomain.universal().contains(v) => {
+                    return Err(format!("Value '{}' is not in the codomain", v))
+                }
+                Some(_) => {}
             }
         }
 
-        // Check measurability: for each measurable set B in codomain,
-        // f⁻¹(B) must be measurable in domain
-        for b in codomain.measurable_sets() {
-            let preimage = Self::preimage_of_set(&map, b);
+        // Preimages of the atoms are enough: the rest are unions of them.
+        for b in codomain.atoms() {
+            let preimage = Self::preimage_of_set(&map, b).intersection(domain.universal());
             if !domain.is_measurable(&preimage) {
                 return Err(format!(
                     "Not measurable: preimage of {:?} is {:?}, which is not in the domain sigma-algebra",
@@ -169,8 +172,18 @@ impl SimpleFunction {
     }
 
     /// Supremum of the function.
+    /// Largest value taken, counting 0 outside the pieces.
     pub fn supremum(&self) -> f64 {
-        self.pieces.iter().map(|(_, c)| *c).fold(0.0_f64, f64::max)
+        let values: Vec<f64> = self
+            .pieces
+            .iter()
+            .flat_map(|(set, _)| set.0.iter())
+            .map(|e| self.eval(e))
+            .collect();
+        if values.iter().any(|v| v.is_nan()) {
+            return f64::NAN;
+        }
+        values.into_iter().fold(0.0_f64, f64::max)
     }
 
     /// Integral w.r.t. a measure.
