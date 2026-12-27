@@ -1,6 +1,6 @@
 [package]
 name = "lau-measure-agents"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Measure theory on finite sets only: sigma-algebras, measures, sums as integrals, and interval and box volumes"
 homepage = "https://github.com/SuperInstance/lau-measure-agents"
